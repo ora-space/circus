@@ -284,7 +284,7 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 | `status:needs-author` | owner 或 reviewer 已回复、决定或提出要求，等作者跟进 | ✓ | ✓ |
 | `review:lgtm` | 别人审过运行 issue 的 PR，认为可以合并（见"review 运行 issue"）；作者重新打 `status:in-review` 或有人打 `status:needs-author` 时清除 | ✗ | ✓ |
 | `priority:p0`–`p3` | 优先级：立即、高、中、低；不设就是没有优先级 | ✓ | ✓ |
-| `repo:<name>` | 事项落在哪个 ora-space 仓库：desktop、specs、cluster、cloud、sandbox、marketplace；跨仓库可打多个 | ✓ | ✗ |
+| `repo:<name>` | 事项落在哪个 ora-space 仓库：desktop、specs、cluster、cloud、sandbox、marketplace、dept-llm-gateway；跨仓库可打多个 | ✓ | ✗ |
 | `phase:1`–`phase:3` | 事项属于 Ora 的哪个阶段（见"[阶段](#阶段)"）；运行 issue 不打 | ✓ | ✓ |
 | `v2` | cloud v2 的正式前端与 v2-server（见"[v2](#v2)"）：运行 issue 随 parent 继承，`phase:1` 不走 specs 流程，送审要附界面截图 | 只在 `Labels:` 行 | ✗ |
 | `run` | 运行 issue（正文首行 `Parent: #N`）。由 bot 管理：只在打开运行 issue 时由 bot 打上，命令不能增删 | ✗ | 与 `preflight` 互斥 |
