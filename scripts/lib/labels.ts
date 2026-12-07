@@ -78,7 +78,7 @@ export const FAMILIES: readonly LabelFamily[] = [
   },
   {
     prefix: 'repo',
-    values: ['desktop', 'specs', 'cluster', 'cloud', 'sandbox', 'marketplace', 'dept-llm-gateway'],
+    values: ['desktop', 'specs', 'cluster', 'cloud', 'sandbox', 'marketplace', 'dept-llm-gateway', 'codeagent-agent-ora-plugin'],
     description: '事项落在哪个 ora-space 仓库',
     color: 'c5def5',
     exclusive: false,
