@@ -66,19 +66,19 @@ circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由�
 
 **送审**：作者 `/assign` 至少一个作者以外的人当 reviewer，再打 `status:in-review`。两条命令可以写在同一条评论里，顺序不限：bot 处理完整条评论后，按最终的 assignee 检查，没有作者以外的 assignee 就拒绝送审。`status:*` 不能写在正文里随 issue 打开设置，因为那时还没有 reviewer。
 
-- 任何 org 成员都可以当 reviewer。产品仓库的 PR 要求至少一个有写权限的人 approve（公开仓库由 ruleset 强制，org 成员经 team `ora-members` 有写权限）；circus 的 PR 要 circus 维护者 approve（见 [`MAINTAINERS.md`](../MAINTAINERS.md)）。请人时按这个找。
+- 任何 org 成员都可以当 reviewer，但 PR 至少要有一个对该仓库有写权限的人 approve 才计入合并条件（公开产品仓库由 ruleset 强制，org 成员经 team `ora-members` 有写权限）；circus 的 PR 要 circus 维护者 approve（见 [`MAINTAINERS.md`](../MAINTAINERS.md)）。请人时按这个找。
 - reviewer 的 `brief` 在"需要我 review"一组里列出它。送审通知只发给 reviewer。最后一个 reviewer 退出时，通知作者重新指定。
 - review 完、不再跟进时，reviewer `/unassign` 自己。
 
 **review 的步骤**：
 
 1. 有 PR 的，在 PR 上留 GitHub 原生 review：没问题就 Approve，有问题就 Request changes，具体意见写在 PR 上。review 产品 PR 时同时核对描述里的 [ADR 状态](#开发产品仓库)：没写，或者本 PR 补齐了实现却没有把 ADR 改为 `implemented` 的 specs PR，都按有问题处理。
-2. 在 circus 的 issue 上评论结论（通过，或者问题简述、链到 PR 上的 review），同一条评论里 `/label status:needs-author`（CLI：`node scripts/cli.ts label N +status:needs-author`）。它替换掉 `status:in-review`，球回到作者手里：通过就由作者合并、收尾；有问题就由作者修改后重新送审。
+2. 在 circus 的 issue 上评论结论（通过，或者问题简述、链到 PR 上的 review），同一条评论里 `/label status:needs-author`（CLI：`node scripts/cli.ts label N +status:needs-author`）。它替换掉 `status:in-review`，球回到作者手里：通过时，作者有写权限就自己合并、收尾；作者没有写权限，由 approve 的维护者先合并，再交回作者收尾（合并人按下面的规则定）。有问题就由作者修改后重新送审。
 
 **规则**：
 
 - 认可以 GitHub 上的 approve 为准，没有单独的 lgtm label。approve 只对审过的 commit 成立：新 push 会让旧 approve 失效（ruleset 强制），作者 push 新 commit 后要重新打 `status:in-review` 请人再审。
-- PR 被作者以外的人 approve 后，**由作者自己合并**；circus 的 PR 作者通常没有写权限，由 approve 它的 circus 维护者合并。私有仓库不能用 ruleset，同样自己找人 review，approve 后再合并。
+- PR 被作者以外的人 approve 后：**作者有写权限就自己合并；没有写权限，由 approve 它的维护者合并**。org 成员对公开产品仓库有写权限；circus、私有仓库和没开 team 写权限的仓库（见 [`MAINTAINERS.md`](../MAINTAINERS.md) 的维护者）一般没有，所以请 reviewer 时至少请一位有写权限的人，通常就是该仓库的维护者。私有仓库不能用 ruleset，同样要有人 approve 后再合并。
 - reviewer 只能在 `status:in-review` 时打 `status:needs-author`，不能改别的 label。
 
 ### 决策 issue 的 reviewer
@@ -140,8 +140,8 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 
 | 承接方 | 决策关闭前（preflight） | 决策关闭后（run） |
 |---|---|---|
-| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供决策的 reviewer 参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，approve 后由作者合并 |
-| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，approve 后由作者合并 |
+| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供决策的 reviewer 参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，approve 后按[合并规则](#review)合并 |
+| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，approve 后按[合并规则](#review)合并 |
 
 - 实现要以 ADR 为准时，实现 task 同时 `/depend` ADR task，ADR 合并、ADR task 关闭后实现的运行才转为 run。ADR 和实现属于同一个 task 时，不拆成两个 task，按[三个运行](#开发产品仓库)在同一个 parent 下推进。
 - 不要反过来让决策依赖 ADR task 或实现 task，也不要等 ADR 合并再关闭决策：ADR task 依赖决策，决策又等 ADR 合并，两边会互相卡住。
