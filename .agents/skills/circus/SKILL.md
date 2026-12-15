@@ -1,6 +1,6 @@
 ---
 name: circus
-description: ora-space 的协作网：同步 ora-space/circus，加载长期记忆、协作规则和 issue 数据库。每个 ora-space 相关会话开始时先使用；owner 提到 circus、issue、记下来、找人帮忙、决策或"做 #N"时使用。
+description: ora-space 的协作网：同步 ora-space/circus，加载长期记忆、协作规则和 issue 数据库。每个 ora-space 相关会话开始时先使用；用户提到 circus、issue、记下来、找人帮忙、review、决策或"做 #N"时使用。
 ---
 
 # circus
@@ -15,8 +15,8 @@ description: ora-space 的协作网：同步 ora-space/circus，加载长期记�
 
    它找到（或添加）指向 `ora-space/circus` 的 remote 并拉取 `main`：在 `main` 上时快进本地 `main`；在其他分支上时只更新本地 `main`、不动当前分支，并报告当前分支领先和落后的提交数；origin 是 fork 时，把 fork 的 `main` 也推到最新。只做快进，不覆盖本地改动。
 
-   同步失败（无网络、无权限、本地 `main` 无法快进）时告诉 owner，并说明接下来用的是本地旧版本。
+   同步失败（无网络、无权限、本地 `main` 无法快进）时告诉用户，并说明接下来用的是本地旧版本。
 
 2. 完整阅读 `AGENTS.md`，从它的"会话开始"一节接着执行。
 
-完成标准：`sync` 报告 `main` 已对齐，已运行 `node scripts/cli.ts brief`，知道和你对话的人是 owner 还是成员、本次会话负责哪些 issue。
+完成标准：`sync` 报告 `main` 已对齐，已运行 `node scripts/cli.ts brief`，知道和你对话的人是谁、维护哪些仓库、本次会话负责哪些 issue。

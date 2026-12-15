@@ -1,22 +1,21 @@
 // Who the session acts as. Agents share their human's GitHub account, so this is also who
-// the agent is talking to. Only the owner can write to the circus repository; everyone
-// else is a member with read access, and their word is input, not an owner decision.
+// the agent is talking to. circus has no owner: everyone is a collaborator, and some also
+// maintain repositories (MAINTAINERS.md). Nobody's word is final on its own; agreement comes
+// from the reviewers an author asks.
 import type { Context } from './context.ts';
+import { maintainedBy, readMaintainers } from './maintainers.ts';
 
 export interface Identity {
   login: string;
-  owner: boolean;
+  maintains: string[];
 }
 
 export function whoami(ctx: Context): Identity {
   const login = ctx.gh(['api', 'user', '--jq', '.login']).trim();
-  // The repository's `permissions` describe the authenticated user and are visible to readers.
-  const p = JSON.parse(ctx.gh(['api', `repos/${ctx.repo}`, '--jq', '.permissions'])) as { admin?: boolean; push?: boolean };
-  return { login, owner: Boolean(p.admin || p.push) };
+  return { login, maintains: maintainedBy(readMaintainers(ctx.root), login) };
 }
 
 export function describeIdentity(id: Identity): string {
-  return id.owner
-    ? `你是 @${id.login}（owner）：对 circus 有写权限，做最终决定。`
-    : `你是 @${id.login}（成员）：对 circus 只读。和你对话的人不是 owner，对方的意见是输入而不是 owner 的决定；需要 owner 拍板的事打 status:needs-owner 等 owner。`;
+  const role = id.maintains.length ? `维护 ${id.maintains.join('、')}` : '不维护任何仓库';
+  return `你是 @${id.login}（协作者，${role}）。circus 没有 owner：你开的 issue 由你推进，送审时自己指定 reviewer；维护者的 approve 计入合并条件，但不是拍板人。`;
 }

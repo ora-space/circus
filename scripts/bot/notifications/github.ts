@@ -46,14 +46,12 @@ export function observedCause(run: Gh, repo: string, issue: Issue, before: Snaps
       const assignees = issue.assignees.map(a=>a.login.toLowerCase());
       const added = before ? assignees.filter(u=>!before.assignees.map(a=>a.toLowerCase()).includes(u)) : [];
       const removed = before ? before.assignees.filter(u=>!assignees.includes(u.toLowerCase())) : [];
-      const lgtm = issue.labels.some(l=>l.name==='review:lgtm');
       const matches = commands.some(cmd => dependency ? ['depend','undepend'].includes(cmd.verb)
         : before && before.status !== status ? status === 'none'
           ? cmd.verb === 'unlabel' && cmd.args.includes(`status:${before.status}`)
           : cmd.verb === 'label' && cmd.args.includes(`status:${status}`)
         : added.length || removed.length ? (cmd.verb === 'assign' && cmd.args.some(u=>added.includes(u.toLowerCase())))
           || (cmd.verb === 'unassign' && cmd.args.some(u=>removed.map(x=>x.toLowerCase()).includes(u.toLowerCase())))
-        : before && before.lgtm !== lgtm ? cmd.verb === (lgtm ? 'label':'unlabel') && cmd.args.includes('review:lgtm')
         : cmd.verb === 'label' && cmd.args.includes(`status:${status}`));
       if (!matches) continue;
       const reactions = apiList<any>(run, `repos/${repo}/issues/comments/${comment.id}/reactions?per_page=100`);

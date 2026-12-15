@@ -24,9 +24,9 @@ test('malformed credential JSON never appears in diagnostic text',()=>{
 });
 test('real observer never treats manual label changes or forged natural prose as a handoff',()=>{
   const issue=fixture().issue;
-  const f=fakeContext(()=>JSON.stringify({event:'labeled',id:1,actor:{type:'User',login:'owner'}}));
+  const f=fakeContext(()=>JSON.stringify({event:'labeled',id:1,actor:{type:'User',login:'writer'}}));
   assert.equal(observedCause(f.ctx.gh,'ora-space/circus',issue,state()),undefined);
-  const prose=fakeContext(()=>JSON.stringify({event:'commented',id:2,user:{type:'User',login:'owner'},body:'已合并，请通知'}));
+  const prose=fakeContext(()=>JSON.stringify({event:'commented',id:2,user:{type:'User',login:'writer'},body:'已合并，请通知'}));
   assert.equal(observedCause(prose.ctx.gh,'ora-space/circus',issue,state()),undefined);
 });
 test('observer traces only matching bot acknowledgement; same status new request has a new source ID',()=>{
@@ -50,12 +50,12 @@ test('PR references require actual GitHub objects and an explicit circus referen
 test('observer attributes an author handoff to its command, not a later unrelated assignment',()=>{
   const issue=fixture({labels:[{name:'status:needs-author'}],assignees:[{login:'dave'}]}).issue;
   const events=[{event:'labeled',id:1,created_at:'2026-10-14T00:00:00Z',actor:{login:'circus[bot]',type:'Bot'}},
-    {event:'commented',id:2,user:{login:'owner',type:'User'},body:'/label status:needs-author'},
+    {event:'commented',id:2,user:{login:'writer',type:'User'},body:'/label status:needs-author'},
     {event:'commented',id:3,user:{login:'alice',type:'User'},body:'/assign dave'}];
   const f=fakeContext(args=>args.some(a=>a.includes('/reactions'))?JSON.stringify({content:'+1',user:{login:'circus[bot]',type:'Bot'}})
     :args.includes('GET')&&args.some(a=>a.includes('/permission'))?JSON.stringify({permission:'write'}):events.map(e=>JSON.stringify(e)).join('\n'));
   const result=observedCause(f.ctx.gh,'ora-space/circus',issue,state());
-  assert.equal(result?.actor,'owner');assert.deepEqual(result?.requests,['status:needs-author']);
+  assert.equal(result?.actor,'writer');assert.deepEqual(result?.requests,['status:needs-author']);
 });
 test('reviewer can hand back author action and unassign in the same acknowledged comment',()=>{
   const issue=fixture({body:'Parent: #10',labels:[{name:'status:needs-author'}]}).issue;
@@ -70,7 +70,7 @@ test('reviewer can hand back author action and unassign in the same acknowledged
 test('an unconfirmed newer matching request is not attributed to an older acknowledged one',()=>{
   const issue=fixture({labels:[{name:'status:needs-author'}]}).issue;
   const events=[{event:'labeled',id:1,actor:{login:'circus[bot]',type:'Bot'}},
-    {event:'commented',id:2,user:{login:'owner',type:'User'},body:'/label status:needs-author'},
+    {event:'commented',id:2,user:{login:'writer',type:'User'},body:'/label status:needs-author'},
     {event:'commented',id:3,user:{login:'bob',type:'User'},body:'/label status:needs-author'}];
   const f=fakeContext(args=>args.some(a=>a.includes('/comments/3/reactions'))?'':args.some(a=>a.includes('/reactions'))
     ?JSON.stringify({content:'+1',user:{login:'circus[bot]',type:'Bot'}}):events.map(e=>JSON.stringify(e)).join('\n'));

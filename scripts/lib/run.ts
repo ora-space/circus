@@ -7,7 +7,7 @@
 // once #N has no open dependencies the bot swaps the label to `run`. The two labels are
 // mutually exclusive.
 //
-// Decisions are made by the owner in the decision issue, not in a run: a type:decision issue
+// Decisions are agreed in the decision issue by its author and reviewers, not in a run: a type:decision issue
 // has no runs, and while an issue depends on an open decision its runs can only be preflights.
 import { splitSummary } from './summary.ts';
 
@@ -44,7 +44,7 @@ export type RunKind =
 // What a run asked as a preflight or not becomes under `parent`, given the issues it is blocked by.
 export function runKind(parent: Item, blockers: Item[], preflight: boolean): RunKind {
   if (isDecision(parent)) {
-    return { refused: `#${parent.number} 是 ${DECISION_LABEL}，不能开运行 issue：决策由 owner 在 issue 里拍板。要实现结论，在依赖 #${parent.number} 的 issue 上开运行。` };
+    return { refused: `#${parent.number} 是 ${DECISION_LABEL}，不能开运行 issue：决策在 issue 里由作者和 reviewer 商定。要实现结论，在依赖 #${parent.number} 的 issue 上开运行。` };
   }
   const open = blockers.filter((b) => b.state === 'open');
   const decisions = open.filter(isDecision).map((b) => b.number);

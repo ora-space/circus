@@ -10,7 +10,7 @@ export const command: Command = {
   run(_args, ctx) {
     const { remote: up, added } = ensureCanonical(ctx.git, [], ctx.repo);
     if (added) ctx.out(`已添加 remote ${up} → ${ctx.repo}`);
-    // A failed fetch means the session works on a stale copy; let the caller tell the owner.
+    // A failed fetch means the session works on a stale copy; let the caller tell the user.
     ctx.git(['fetch', '-q', up, 'main']);
     const ref = `${up}/main`;
 

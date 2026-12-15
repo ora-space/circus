@@ -16,8 +16,7 @@ async function main() {
   const ctx = fakeContext(undefined,{root:process.cwd(),env:process.env}).ctx;
   const {config,sender}=runtime(ctx,{credentials:values['credentials-file'],recipients:values['recipients-file']});
   if(!config.enabled || !sender?.hasRecipient?.(recipient)) throw new Error('通知未启用或测试收件人未映射');
-  // Send only to the explicitly named user, regardless of the production owner routing list.
-  const cfg={...config,ownerRecipients:[]};
+  const cfg=config;
   if(!cfg.statusTransitions['in-review->needs-author']) throw new Error('测试状态转移开关未开启');
   let sent=0;const text:string[]=[];
   const actual={...sender,send:async(identity:string,message:string,id:string)=>{
@@ -25,7 +24,7 @@ async function main() {
   }};
   const f=fixture({number:104,user:{login:recipient},labels:[{name:'status:in-review'}],
     title:'合并前功能验证（模拟交接）：飞书通知'});
-  const actor=recipient.toLowerCase()==='owner'?'test-reviewer':'owner';
+  const actor=recipient.toLowerCase()==='writer'?'test-reviewer':'writer';
   if(actor==='test-reviewer')f.gh.permission=()=> 'write';
   await deliverEvent({name:'issue_comment',payload:{action:'created',issue:structuredClone(f.issue),
     sender:{login:actor,type:'User'},comment:{id:`direct-smoke:${randomUUID()}`,body:'/label status:needs-author'}}},

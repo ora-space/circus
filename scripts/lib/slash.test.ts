@@ -17,7 +17,7 @@ test('parseSlash skips fenced code', () => {
 });
 
 test('parseSlash skips commands that render as code or stay hidden', () => {
-  for (const body of ['`/unlabel review:lgtm`', 'x\n\n    /unlabel review:lgtm', '<!--\n/unlabel review:lgtm\n-->', '````\n```\n/unlabel review:lgtm\n````']) {
+  for (const body of ['`/unlabel status:in-review`', 'x\n\n    /unlabel status:in-review', '<!--\n/unlabel status:in-review\n-->', '````\n```\n/unlabel status:in-review\n````']) {
     assert.deepEqual(parseSlash(body), [], body);
   }
 });

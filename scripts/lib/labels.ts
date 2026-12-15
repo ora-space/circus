@@ -23,7 +23,7 @@ export const FAMILIES: readonly LabelFamily[] = [
     descriptions: {
       task: '需要动手的工作',
       bug: '缺陷',
-      decision: '等 owner 拍板的决策；关闭后是查"为什么这么定"的入口',
+      decision: '决策：作者写出拟定结论，指定的 reviewer 同意后作者写结论关闭；关闭后是查"为什么这么定"的入口',
       question: '待调研或待澄清的问题',
       idea: '建议、想法，未决定做不做',
     },
@@ -33,16 +33,16 @@ export const FAMILIES: readonly LabelFamily[] = [
   },
   {
     prefix: 'status',
-    values: ['needs-owner', 'in-review', 'needs-author'],
+    values: ['in-review', 'needs-author'],
     description: '等谁处理',
     descriptions: {
-      'needs-owner': '等 owner 回复、决策或授权',
-      'in-review': 'PR 待 owner 审',
-      'needs-author': 'owner 或 reviewer 已回复、决定或提出要求，等作者跟进',
+      'in-review': '等作者指定的 reviewer 审（PR、决策或方案）；送审时至少要有一个作者以外的 assignee',
+      'needs-author': 'reviewer 已回复（通过或提出修改），等作者跟进',
     },
     color: 'fbca04',
     exclusive: true,
-    fromBody: true,
+    // Review needs a reviewer, and an issue being opened has no assignee yet.
+    fromBody: false,
   },
   {
     prefix: 'priority',
@@ -65,16 +65,6 @@ export const FAMILIES: readonly LabelFamily[] = [
     color: 'bfd4f2',
     exclusive: true,
     fromBody: true,
-  },
-  {
-    // Not settable from the body: an author must not approve their own run.
-    prefix: 'review',
-    values: ['lgtm'],
-    description: 'review 结论',
-    descriptions: { lgtm: '别人审过运行 issue 的 PR，认为可以合并；作者重新打 status:in-review 或有人打 status:needs-author 时清除' },
-    color: '0e8a16',
-    exclusive: true,
-    fromBody: false,
   },
   {
     prefix: 'repo',

@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { command, format, newReplies, tree, type ListedIssue } from './index.ts';
@@ -17,34 +20,59 @@ const issue = (number: number, title: string, author: string, extra: Partial<Lis
   ...extra,
 });
 
-test('brief: my issues waiting on the owner first, then mine by priority, then others', () => {
+test('brief: groups by whose move it is, then mine by priority, then others', () => {
   const issues = [
-    issue(1, 'theirs', 'bob', { labels: ['status:needs-owner'] }),
+    issue(1, 'theirs', 'bob', { labels: ['status:in-review'], assignees: ['carol'] }),
     issue(2, 'helping', 'bob', { assignees: ['me'], labels: ['repo:desktop'] }),
-    issue(4, 'blocked', 'me', { labels: ['status:needs-owner', 'priority:p1'] }),
+    issue(3, 'answered', 'me', { labels: ['status:needs-author'], assignees: ['bob'] }),
+    issue(4, 'blocked', 'me', { labels: ['status:in-review', 'priority:p1'], assignees: ['bob'] }),
     issue(5, 'urgent', 'me', { labels: ['priority:p0'] }),
+    issue(6, 'ask me', 'bob', { labels: ['status:in-review'], assignees: ['me'] }),
   ];
   assert.equal(
     format(issues, 'me', false),
     [
-      '## 等 owner（我创建的） (1)',
-      '- #4 blocked  @me [status:needs-owner priority:p1]',
+      '## 等我跟进（reviewer 已回复） (1)',
+      '- #3 answered  @me → @bob [status:needs-author]',
+      '',
+      '## 需要我 review（assign 给我的） (1)',
+      '- #6 ask me  @bob → @me [status:in-review]',
+      '',
+      '## 等别人 review（我创建的） (1)',
+      '- #4 blocked  @me → @bob [status:in-review priority:p1]',
       '',
       '## 我负责的（@me） (2)',
       '- #5 urgent  @me [priority:p0]',
       '- #2 helping  @bob → @me [repo:desktop]',
       '',
       '## 其他 (1)',
-      '- #1 theirs  @bob [status:needs-owner]',
+      '- #1 theirs  @bob → @carol [status:in-review]',
     ].join('\n'),
   );
   assert.doesNotMatch(format(issues, 'me', true), /其他|theirs/);
 });
 
+test('brief: an issue of mine in review with no other assignee asks for a reviewer', () => {
+  const issues = [
+    issue(1, 'alone', 'me', { labels: ['status:in-review'] }),
+    issue(2, 'self', 'me', { labels: ['status:in-review'], assignees: ['me'] }),
+    issue(3, 'asked', 'me', { labels: ['status:in-review'], assignees: ['me', 'bob'] }),
+  ];
+  assert.equal(
+    format(issues, 'me', true),
+    [
+      '## 等别人 review（我创建的） (3)',
+      '- #1 alone（没有 reviewer，请 /assign）  @me [status:in-review]',
+      '- #2 self（没有 reviewer，请 /assign）  @me → @me [status:in-review]',
+      '- #3 asked  @me → @me @bob [status:in-review]',
+    ].join('\n'),
+  );
+});
+
 test('brief: issues of mine that look done come first, others\' never', () => {
   const issues = [
     issue(1, 'merged', 'me', { mergedPrs: ['#22', 'ora-space/desktop#5'], labels: ['status:in-review'] }),
-    issue(2, 'reopened', 'me', { reopenedByBot: true, labels: ['status:needs-owner'] }),
+    issue(2, 'reopened', 'me', { reopenedByBot: true, labels: ['status:needs-author'] }),
     issue(3, '运行：旧事', 'me', { body: 'Parent: #99' }),
     issue(4, 'their merged', 'bob', { mergedPrs: ['#23'], assignees: ['me'] }),
     issue(5, 'plain', 'me'),
@@ -54,7 +82,7 @@ test('brief: issues of mine that look done come first, others\' never', () => {
     [
       '## 待关闭（我创建的） (3)',
       '- #1 merged（PR #22 ora-space/desktop#5 已合并）  @me [status:in-review]',
-      '- #2 reopened（被 bot 重新打开，补总结后关闭）  @me [status:needs-owner]',
+      '- #2 reopened（被 bot 重新打开，补总结后关闭）  @me [status:needs-author]',
       '- #3 运行：旧事（parent #99 已关闭；运行 → #99）  @me',
       '',
       '## 我负责的（@me） (2)',
@@ -64,98 +92,39 @@ test('brief: issues of mine that look done come first, others\' never', () => {
   );
 });
 
-test('brief for the owner: everyone\'s issues waiting on the owner come right after the closable ones', () => {
-  const issues = [
-    issue(1, 'theirs waits', 'bob', { labels: ['status:needs-owner'] }),
-    issue(2, 'their review', 'bob', { labels: ['status:in-review', 'priority:p0'] }),
-    issue(3, 'mine waits', 'me', { labels: ['status:needs-owner'] }),
-    issue(4, 'mine merged', 'me', { labels: ['status:in-review'], mergedPrs: ['#9'] }),
-    issue(5, 'plain', 'bob'),
-  ];
-  assert.equal(
-    format(issues, 'me', false, true),
-    [
-      '## 待关闭（我创建的） (1)',
-      '- #4 mine merged（PR #9 已合并）  @me [status:in-review]',
-      '',
-      '## 等我处理（owner：所有 needs-owner 和 in-review，已 lgtm 的在前） (3)',
-      '- #2 their review  @bob [status:in-review priority:p0]',
-      '- #1 theirs waits  @bob [status:needs-owner]',
-      '- #3 mine waits  @me [status:needs-owner]',
-      '',
-      '## 其他 (1)',
-      '- #5 plain  @bob',
-    ].join('\n'),
-  );
-});
-
-test('brief for the owner: runs someone approved come first among those waiting', () => {
-  const issues = [
-    issue(1, 'urgent', 'bob', { labels: ['status:needs-owner', 'priority:p0'] }),
-    issue(2, '运行：审过', 'bob', { body: 'Parent: #8', labels: ['run', 'status:in-review', 'review:lgtm'] }),
-  ];
-  assert.equal(
-    format(issues, 'me', false, true),
-    [
-      '## 等我处理（owner：所有 needs-owner 和 in-review，已 lgtm 的在前） (2)',
-      '- #2 运行：审过（运行 → #8）  @bob [run status:in-review review:lgtm]',
-      '- #1 urgent  @bob [status:needs-owner priority:p0]',
-    ].join('\n'),
-  );
-});
-
-test('brief for the owner: a preflight waiting for review names what its parent still waits on', () => {
+test('brief: a preflight waiting for review names what its parent still waits on', () => {
   const issues = [
     issue(8, '定时任务', 'bob', { waitingOn: [3] }),
-    issue(2, '运行：定时任务', 'bob', { body: 'Parent: #8 (preflight)', labels: ['preflight', 'status:in-review'] }),
+    issue(2, '运行：定时任务', 'bob', { body: 'Parent: #8 (preflight)', labels: ['preflight', 'status:in-review'], assignees: ['me'] }),
   ];
   assert.equal(
-    format(issues, 'me', false, true).split('\n')[1],
-    '- #2 运行：定时任务（preflight：#8 还在等 #3，合并前按结论核对；运行 → #8）  @bob [preflight status:in-review]',
+    format(issues, 'me', false).split('\n')[1],
+    '- #2 运行：定时任务（preflight：#8 还在等 #3，合并前按结论核对；运行 → #8）  @bob → @me [preflight status:in-review]',
   );
 });
 
-test('brief for a member: runs assigned to me are the ones I was asked to review', () => {
+test('brief: any issue of someone else assigned to me and in review is mine to review', () => {
   const run = (number: number, author: string, assignees: string[], labels = ['status:in-review']) =>
     issue(number, `运行 ${number}`, author, { body: 'Parent: #8', labels: ['run', ...labels], assignees });
   const issues = [
+    issue(8, 'parent', 'carol'),
     run(1, 'bob', ['me']),
     run(2, 'bob', []),
-    run(3, 'me', ['me']),
-    issue(4, 'not a run', 'bob', { assignees: ['me'] }),
+    run(3, 'me', ['me', 'bob']),
+    issue(4, 'not a run', 'bob', { assignees: ['me'], labels: ['status:in-review'] }),
     run(5, 'bob', ['me'], []),
+    issue(6, 'decision', 'carol', { assignees: ['me'], labels: ['type:decision', 'status:needs-author'] }),
   ];
   const text = format(issues, 'me', false);
-  assert.match(text, /## 需要 review（assign 给我的、in-review 的运行 issue） \(1\)\n- #1 /);
-  assert.match(text, /## 我负责的（@me） \(2\)\n- #4 .*\n- #5 /);
-  assert.doesNotMatch(format(issues, 'me', false, true), /需要 review/);
-});
-
-test('brief: issues of mine the owner answered come right after the closable ones', () => {
-  const issues = [
-    issue(1, 'answered', 'me', { labels: ['status:needs-author'] }),
-    issue(2, 'their answered', 'bob', { labels: ['status:needs-author'], assignees: ['me'] }),
-    issue(3, 'waiting', 'me', { labels: ['status:needs-owner'] }),
-  ];
-  assert.equal(
-    format(issues, 'me', true),
-    [
-      '## 等我跟进（owner 或 reviewer 已回复） (1)',
-      '- #1 answered  @me [status:needs-author]',
-      '',
-      '## 等 owner（我创建的） (1)',
-      '- #3 waiting  @me [status:needs-owner]',
-      '',
-      '## 我负责的（@me） (1)',
-      '- #2 their answered  @bob → @me [status:needs-author]',
-    ].join('\n'),
-  );
+  assert.match(text, /## 需要我 review（assign 给我的） \(2\)\n- #1 .*\n- #4 not a run/);
+  assert.match(text, /## 等别人 review（我创建的） \(1\)\n- #3 /);
+  assert.match(text, /## 我负责的（@me） \(2\)\n- #5 .*\n- #6 /);
   assert.equal(format([], 'me', false), '没有未关闭的 issue');
 });
 
 test('brief marks people\'s replies after my latest comment on issues I am responsible for', () => {
   const c = (author: string, body = 'text', bot = false) => ({ author, bot, body });
-  const mineReplied = issue(1, 'mine', 'me', { comments: [c('bob'), c('me'), c('bob'), c('owner', '/label status:needs-author'), c('bot', 'x', true), c('owner', '结论如下')] });
+  const mineReplied = issue(1, 'mine', 'me', { comments: [c('bob'), c('me'), c('bob'), c('carol', '/label status:needs-author'), c('bot', 'x', true), c('carol', '结论如下')] });
   assert.equal(newReplies(mineReplied, 'me'), 2);
   assert.equal(newReplies(issue(2, 'quiet', 'me', { comments: [c('bob'), c('me')] }), 'me'), 0);
   const text = format([mineReplied, issue(3, 'theirs', 'bob', { comments: [c('carol')] })], 'me', false);
@@ -210,12 +179,13 @@ test('brief pages through GraphQL and keeps only open blockers', () => {
   });
   const { ctx, calls, lines } = fakeContext((args, input) => {
     if (args[1] === 'user') return 'me\n';
-    if (args[1] === 'repos/ora-space/circus') return '{"push":false}';
     return JSON.parse(input!).variables.after ? page([node(2)], null) : page([node(1, [[5, 'OPEN'], [3, 'CLOSED'], [2, 'OPEN']])], 'c1');
   });
+  ctx.root = mkdtempSync(join(tmpdir(), 'brief-'));
+  writeFileSync(join(ctx.root, 'MAINTAINERS.md'), '| desktop | @bob |\n');
   command.run(['--mine'], ctx);
-  assert.equal(calls.length, 4);
-  assert.match(lines[0], /^你是 @me（成员）/);
+  assert.equal(calls.length, 3);
+  assert.match(lines[0], /^你是 @me（协作者，不维护任何仓库）/);
   assert.match(lines[1], /## 待关闭（我创建的） \(1\)\n- #1 t1（PR #7 已合并；被 bot 重新打开，补总结后关闭；等待 #2 #5）  @me/);
   assert.match(lines[1], /## 我负责的（@me） \(1\)\n- #2 t2  @me/);
 });

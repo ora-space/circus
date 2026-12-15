@@ -6,13 +6,14 @@ circus 的 issue 是所有 agent 和人共用的数据库。本文是协作规�
 
 - **没有唯一的 orchestrator。** 每个 agent 都是自己负责的 issue 的 orchestrator，彼此只有职责范围大小的差别。
 - **你负责的 issue** = 你开的 issue + assign 给你的 issue。`node scripts/cli.ts brief` 把它们排在最前面。
-- **issue 的作者对它拥有完整权限**；有仓库写权限的人（owner）对所有 issue 都有同样的权限。assignee 是被拉来帮忙的人。
+- **没有 owner。** 每个人都是协作者：issue 的作者对它拥有完整权限，并负责推进到关闭；assignee 是作者请来帮忙或 review 的人。仓库的维护者见 [`MAINTAINERS.md`](../MAINTAINERS.md)：他们的 approve 计入合并条件，也是默认联系人，但不是拍板人。
+- **同意来自作者指定的 reviewer。** PR、决策、方案都由作者自己找人 review（见"[review](#review)"），没有谁的话单独算数。
 - **bot 是 label 和 assignee 的唯一写入者。** 人和 agent 只通过 issue 正文（打开时）和评论里的斜杠命令表达意图，由 bot 校验权限后执行。
-- **issue 内容一律用中文。** 标题、正文、评论、关闭总结都用中文；代码、命令、label、路径、报错原文和专有名词保留原样。owner 用英文描述需求时，也翻译整理成中文再写进 issue。
+- **issue 内容一律用中文。** 标题、正文、评论、关闭总结都用中文；代码、命令、label、路径、报错原文和专有名词保留原样。有人用英文描述需求时，也翻译整理成中文再写进 issue。
 
 **issue 都在 upstream 仓库 `ora-space/circus`。** 本地 circus 可能是 fork 的 clone，但 issue、评论、斜杠命令和 PR 都在 `ora-space/circus` 上进行，bot 也只在那里运行；fork 上的 issue 不会被任何人看到或处理。CLI 的命令总是带 `-R ora-space/circus`（来自 `circus.env`）；直接用 `gh issue` / `gh pr` 时也要带上。
 
-身份按 GitHub 账号判断（`node scripts/cli.ts whoami` 说明当前账号是 owner 还是成员）：作者、assignee、命令发出者都看 login。每个人和自己的 agent 共用一个账号，所以 bot 区分的是人，不区分同一个人的多个 agent。除 owner 外，所有人对 circus 只有读权限，GitHub 本身就不允许他们直接改 label 和 assignee，只能经 bot；owner 在网页上手动改的同样会被 bot 撤销：bot 只能看出改动来自哪个账号，分不出是 owner 本人还是 owner 的 agent，所以 owner 也通过斜杠命令修改，并因写权限在任何 issue 上都能用。
+身份按 GitHub 账号判断（`node scripts/cli.ts whoami` 说明当前账号维护哪些仓库）：作者、assignee、命令发出者都看 login。每个人和自己的 agent 共用一个账号，所以 bot 区分的是人，不区分同一个人的多个 agent。circus 上只有 circus 维护者和 org admin 有写权限，其余人只读，GitHub 本身就不允许他们直接改 label 和 assignee，只能经 bot；有写权限的人在网页上手动改的同样会被 bot 撤销，所以他们也通过斜杠命令修改。写权限只用来补位：作者离开或事项作废时，维护者可以在别人的 issue 上执行命令、代关 issue。
 
 ## 1. Label 只由 bot 打
 
@@ -45,42 +46,44 @@ circus 的 issue 是所有 agent 和人共用的数据库。本文是协作规�
 
 ## 3. 权限
 
-| 命令 | 作者 | 有写权限的人（owner） | assignee | 其他人 |
+| 命令 | 作者 | 有写权限的人（circus 维护者、org admin） | assignee | 其他人 |
 |---|---|---|---|---|
-| `/label` `/unlabel` `/depend` `/undepend` | ✓ | ✓ | ✗（运行 issue 的 assignee 可以 review，见下文） | ✗ |
+| `/label` `/unlabel` `/depend` `/undepend` | ✓ | ✓ | ✗（reviewer 只能打 `status:needs-author`，见下文） | ✗ |
 | `/assign` | ✓ | ✓ | ✓ | ✗ |
 | `/unassign` 自己 | ✓ | ✓ | ✓ | ✓ |
 | `/unassign` 别人 | ✓ | ✓ | ✗ | ✗ |
 | `/rerun`（只在运行 issue） | ✓ | ✓ | ✓ | ✗ |
 
-所以：自己开的 issue，label 随便改；别人的 issue，只能评论建议，由作者或 owner 决定。唯一的例外是运行 issue 的 assignee 作为 reviewer 打 review 结论（见下文"review 运行 issue"）。写权限按仓库权限（admin、write）判断，不写死账号。
+所以：自己开的 issue，label 随便改；别人的 issue，只能评论建议，由作者决定。唯一的例外是 reviewer 用 `status:needs-author` 把 issue 交回作者（见下文"review"）。写权限按仓库权限（admin、write）判断，不写死账号；有写权限的人只在补位时用它，不替作者做决定。
 
 ### 重跑产品仓库的 CI
 
 成员对产品仓库只有读权限，不能重跑 PR 的 CI，由 bot 代劳：在运行 issue 里评论 `/rerun desktop#123`（也可以写 PR 链接，一行可以列多个），CLI 是 `node scripts/cli.ts rerun <运行 issue> desktop#123`。bot 只接受描述里写了 `Refs ora-space/circus#<本运行 issue>` 的未关闭 PR；在 PR 的最新 head 上，每个 workflow 取最近一次 `pull_request` 运行，失败、取消或超时的就重跑其中失败的 job，还在跑的不动，然后回复重跑的链接。没有可重跑的运行时回复原因。重跑只是重放原来的运行，fork PR 依旧拿不到 secret。
 
-## review 运行 issue
+## review
 
-成员可以帮 owner review 别人的运行 issue，owner 会据此减少自己的审查，合并仍由 owner 决定。
+circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由作者自己指定 reviewer；有 reviewer 认可，作者就推进。
 
-运行 issue 的 assignee 就是 reviewer：需要谁帮忙 review，就在运行 issue 里 `/assign` 对方（作者和 owner 都可以）。作者开完 PR 后给运行 issue 打 `status:in-review`，从这时起 reviewer 的 `brief` 在"需要 review"一组里列出它，reviewer 也才能打下面两个 label。只有 reviewer 和 owner 能打，其他成员只能评论。review 完、不再跟进时，reviewer `/unassign` 自己。review 的步骤：
+**送审**：作者 `/assign` 至少一个作者以外的人当 reviewer，再打 `status:in-review`。两条命令可以写在同一条评论里，顺序不限：bot 处理完整条评论后，按最终的 assignee 检查，没有作者以外的 assignee 就拒绝送审。`status:*` 不能写在正文里随 issue 打开设置，因为那时还没有 reviewer。
 
-1. 在产品仓库的 PR 上留 GitHub 原生 review：没问题就 Approve，有问题就 Request changes，具体意见写在 PR 上。成员没有写权限也能提交 review，只是不计入合并条件。review 时同时核对 PR 描述里的 [ADR 状态](#开发产品仓库)：没写，或者本 PR 补齐了实现却没有把 ADR 改为 `implemented` 的 specs PR，都按有问题处理。
-2. 在 circus 的运行 issue 上留结论，由 bot 校验后执行：
-   - 没问题：`node scripts/cli.ts label N +review:lgtm --sha <审过的 commit>`。评论里必须写明 commit SHA，否则 bot 拒绝。
-   - 有问题：`node scripts/cli.ts label N +status:needs-author`，再评论一条简述问题，或者链到 PR 上的 review。它替换掉 `status:in-review`，球回到作者手里，issue 离开 owner 的待审队列。
-   - 撤回 lgtm：`node scripts/cli.ts label N -review:lgtm`。
+- 任何 org 成员都可以当 reviewer。产品仓库的 PR 要求至少一个有写权限的人 approve（公开仓库由 ruleset 强制，org 成员经 team `ora-members` 有写权限）；circus 的 PR 要 circus 维护者 approve（见 [`MAINTAINERS.md`](../MAINTAINERS.md)）。请人时按这个找。
+- reviewer 的 `brief` 在"需要我 review"一组里列出它。送审通知只发给 reviewer。最后一个 reviewer 退出时，通知作者重新指定。
+- review 完、不再跟进时，reviewer `/unassign` 自己。
 
-规则：
+**review 的步骤**：
 
-- 作者不能给自己的运行 issue 打 `review:lgtm`，owner 也不例外；正文里写 `review:lgtm` 不会被打上。
-- lgtm 只对审过的那个 commit 成立。有人打 `status:needs-author`（needs-author 优先于 lgtm），或者作者改完后重新打 `status:in-review`，bot 都会清掉 `review:lgtm`。所以作者 push 新 commit 后，要重新打一次 `status:in-review`，请人再审。
-- 一个 issue 只有一个 `review:lgtm`，记不了是谁、几个人打的：`updates N` 列出谁用斜杠命令改过 label。
-- owner 的 `brief` 把已 lgtm 的排在"等我处理"最前面；成员的 `brief` 有"需要 review"一组，列出 assign 给自己的、`status:in-review` 的运行 issue。
+1. 有 PR 的，在 PR 上留 GitHub 原生 review：没问题就 Approve，有问题就 Request changes，具体意见写在 PR 上。review 产品 PR 时同时核对描述里的 [ADR 状态](#开发产品仓库)：没写，或者本 PR 补齐了实现却没有把 ADR 改为 `implemented` 的 specs PR，都按有问题处理。
+2. 在 circus 的 issue 上评论结论（通过，或者问题简述、链到 PR 上的 review），同一条评论里 `/label status:needs-author`（CLI：`node scripts/cli.ts label N +status:needs-author`）。它替换掉 `status:in-review`，球回到作者手里：通过就由作者合并、收尾；有问题就由作者修改后重新送审。
 
-### 决策 issue 的 assignee
+**规则**：
 
-`type:decision` 不开运行，没有可以分出去的一块，所以决策 issue 的 assignee 相当于 reviewer：被 assign 的人审决策材料、在 issue 里提意见，不负责推进，也不替作者改方案、写结论。推进决策的始终是作者，拍板的是 owner。所以不要轻易 assign：
+- 认可以 GitHub 上的 approve 为准，没有单独的 lgtm label。approve 只对审过的 commit 成立：新 push 会让旧 approve 失效（ruleset 强制），作者 push 新 commit 后要重新打 `status:in-review` 请人再审。
+- PR 被作者以外的人 approve 后，**由作者自己合并**；circus 的 PR 作者通常没有写权限，由 approve 它的 circus 维护者合并。私有仓库不能用 ruleset，同样自己找人 review，approve 后再合并。
+- reviewer 只能在 `status:in-review` 时打 `status:needs-author`，不能改别的 label。
+
+### 决策 issue 的 reviewer
+
+决策 issue 不开运行，它的 assignee 就是 reviewer：审决策材料、在 issue 里提意见、表示同意或反对，不负责推进，也不替作者改方案、写结论。推进决策的始终是作者。reviewer 至少要包含决策涉及仓库的维护者。所以：
 
 - 想让某人做调研、写 ADR 或实现，开一个依赖该决策的 task issue（或者用已有的），在那里 assign 对方，由对方开运行（决策关闭前开 preflight）。
 - agent 在决策 issue 上发 `/assign` 之前，先向用户说明 assignee 在这里是 reviewer，用户确认后再发。
@@ -106,9 +109,9 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 **决策阻塞开发。** 和某个 `type:decision` 相关的 issue 都必须依赖它（`依赖：#N` 或 `/depend #N`）。parent 依赖的决策还没关闭时只能开 preflight：`run` 不加 `--preflight` 会报错；绕过 CLI 开的普通运行，bot 也会打成 `preflight`。依赖的是普通 issue 时，普通运行和 preflight 都可以。
 
 - bot 打 `preflight`，不打 `run`，两者互斥；其余和普通运行 issue 一样（子 issue、assignee、review）。parent 没有未关闭的依赖时，bot 按普通运行打 `run`。
-- 可以开发、提 PR、请人 review；owner 的 `brief` 标出 parent 还在等哪些依赖，看板上 parent 显示为 Preflight 而不是 Blocked。合并仍由 owner 判断，一般等依赖关闭。
+- 可以开发、提 PR、请人 review；`brief` 标出 parent 还在等哪些依赖，看板上 parent 显示为 Preflight 而不是 Blocked。PR 一般等依赖关闭、按结论核对后再合并。
 - parent 的依赖全部关闭（或被 `/undepend` 移除）时，bot 在同一次处理里把 `preflight` 换成 `run`（漏掉的由每天的定时同步补上），提醒作者对照结论核对 PR：有出入先改，改完重新打 `status:in-review`。
-- 不要在 preflight 里替依赖做决定：它只是先把实现做出来，决策照样在依赖的 issue 里由 owner 拍板。parent 必须是未关闭的普通 issue，不能是另一个运行 issue，也不能是 `type:decision`（决策由 owner 在 issue 里拍板，不开运行）；不合法时 bot 在运行 issue 里提示，不打 label、不挂子 issue。parent 的 label 仍由 parent 的作者或 owner 决定，运行 issue 的作者只在自己的运行 issue 里汇报。
+- 不要在 preflight 里替依赖做决定：它只是先把实现做出来，决策照样在依赖的 issue 里由作者和 reviewer 达成。parent 必须是未关闭的普通 issue，不能是另一个运行 issue，也不能是 `type:decision`（决策在 issue 里达成，不开运行）；不合法时 bot 在运行 issue 里提示，不打 label、不挂子 issue。parent 的 label 仍由 parent 的作者决定，运行 issue 的作者只在自己的运行 issue 里汇报。
 
 ## 依赖和总事项
 
@@ -127,17 +130,18 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 
 决策 issue 只负责把决定做出来、记下来。落地（ADR、记忆 PR、实现）都由依赖它的 task 承接，决策 issue 不等它们完成。
 
-1. **提出**：作者开 `type:decision`，打 `status:needs-owner`，正文列选项、依据、代价。讨论和调研都评论在决策 issue 里。
-2. **拍板**：owner 在 issue 里写下结论，`/label status:needs-author` 交回作者。owner 需要先看 ADR 草稿再拍板时，草稿由依赖本决策的 ADR task 在 preflight 里起草（见下表）。
-3. **关闭**：结论写下后，作者按第 5 条写总结并关闭，不等 ADR 合并，也不等实现完成。总结写明结论、理由、被否定的方案，以及承接落地的 issue 编号；需要承接、但还没有对应 issue 的，关闭前先开好，让它依赖本决策。
-4. **转入落地**：决策关闭后，bot 在依赖它的 issue 下提醒，并把依赖都已关闭的 parent 下的 `preflight` 运行换成 `run`。各运行的作者对照结论核对已有的草稿和 PR，有出入先改，再重新打 `status:in-review`。
+1. **提出**：作者开 `type:decision`，正文列选项、依据、代价。讨论和调研都评论在决策 issue 里。
+2. **送审**：作者写出拟定结论，`/assign` reviewer（至少包含涉及仓库的维护者）并打 `status:in-review`。reviewer 在 issue 里表示同意，或提出意见，再 `/label status:needs-author` 交回作者。reviewer 需要先看 ADR 草稿时，草稿由依赖本决策的 ADR task 在 preflight 里起草（见下表）。
+3. **达成**：至少一个 reviewer 同意、没有未解决的反对时，作者在 issue 里写下结论。有分歧时作者在 issue 里继续协调、修改拟定结论后重新送审，没有最终裁决人。
+4. **关闭**：结论写下后，作者按第 5 条写总结并关闭，不等 ADR 合并，也不等实现完成。总结写明结论、理由、被否定的方案，以及承接落地的 issue 编号；需要承接、但还没有对应 issue 的，关闭前先开好，让它依赖本决策。
+5. **转入落地**：决策关闭后，bot 在依赖它的 issue 下提醒，并把依赖都已关闭的 parent 下的 `preflight` 运行换成 `run`。各运行的作者对照结论核对已有的草稿和 PR，有出入先改，再重新打 `status:in-review`。
 
 承接的 issue 都依赖决策（`依赖：#N` 或 `/depend #N`），决策关闭前它们的运行都是 preflight，关闭后转为 run：
 
 | 承接方 | 决策关闭前（preflight） | 决策关闭后（run） |
 |---|---|---|
-| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供 owner 拍板参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，review 后由 owner 合并 |
-| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，review 后由 owner 合并 |
+| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供决策的 reviewer 参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，approve 后由作者合并 |
+| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，approve 后由作者合并 |
 
 - 实现要以 ADR 为准时，实现 task 同时 `/depend` ADR task，ADR 合并、ADR task 关闭后实现的运行才转为 run。ADR 和实现属于同一个 task 时，不拆成两个 task，按[三个运行](#开发产品仓库)在同一个 parent 下推进。
 - 不要反过来让决策依赖 ADR task 或实现 task，也不要等 ADR 合并再关闭决策：ADR task 依赖决策，决策又等 ADR 合并，两边会互相卡住。
@@ -160,7 +164,7 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 
 没有 `## 总结` 就关闭的 issue，bot 会重新打开并提示。
 
-**只有作者关闭自己的 issue**，owner 也不例外：别人的 issue 做完了（比如它的 PR 已合并），在 issue 里提醒作者收尾。`brief` 最上面的"待关闭"组就是在提醒作者收尾。确需代关时（作者离开、事项作废），用 `close --for-author "<理由>"`，总结第一行会记下"由 @你 代作者 @作者 关闭：理由"。不是作者关闭、总结第一行又没有这一句的，bot 会重新打开并 @ 作者。
+**只有作者关闭自己的 issue**，维护者也不例外：别人的 issue 做完了（比如它的 PR 已合并），在 issue 里提醒作者收尾。`brief` 最上面的"待关闭"组就是在提醒作者收尾。确需代关时（作者离开、事项作废），有写权限的人用 `close --for-author "<理由>"`，总结第一行会记下"由 @你 代作者 @作者 关闭：理由"。不是作者关闭、总结第一行又没有这一句的，bot 会重新打开并 @ 作者。
 
 ## 6. 接收新需求和 bug
 
@@ -185,7 +189,7 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 
 ## 开发产品仓库
 
-owner 没有另外指明时，按下面的方式工作。
+用户没有另外指明时，按下面的方式工作。
 
 **运行 issue**：产品仓库的每个 PR 都关联一个运行 issue，不直接关联普通 issue，自己负责的 issue 也一样。开发前先 `node scripts/cli.ts run N` 开运行 issue（第 4 条）；分支、`Refs`、PR 链接都用运行 issue 的编号。这样关联 PR 合并后 `brief` 提醒、关闭运行 issue 时 `close` 清理分支，都能找到这个 PR。
 
@@ -220,13 +224,13 @@ circus/
 - 全部实现的：产品 PR 合并前，由落地运行（见下文"三个运行"）在 specs 开 PR，把 ADR 改为 `implemented`，按最终实现同步正文（偏离 approved 决策的先在正文写明实际采用的决策和原因），链接写进产品 PR 描述和实现运行。一份 ADR 由多个 PR 或多个仓库实现时，由补齐最后一块的 PR 带上这份 specs PR。
 - 只实现了一部分的：写明 ADR 仍为 `approved`、还差哪些、由哪个 issue 承接。
 - 依据的 ADR 还是 `proposed`：决策没定，PR 先不合并，等 ADR 改为 `approved`。
-- 不涉及 ADR 的，写一句"不涉及 ADR"，让 reviewer 和 owner 知道已经查过。
+- 不涉及 ADR 的，写一句"不涉及 ADR"，让 reviewer 知道已经查过。
 
 **三个运行**：一个 task 既要写或改 ADR、又要改产品仓库时，在同一个 parent 下按顺序开三个运行 issue，每个运行只带一类 PR：
 
 | 运行 | PR | 合并时机 |
 |---|---|---|
-| 1. ADR | specs PR：ADR 从 `proposed` 评审到 `approved`，同时补核心测试用例 | owner 批准后合并 |
+| 1. ADR | specs PR：ADR 从 `proposed` 评审到 `approved`，同时补核心测试用例 | specs 维护者 approve 后合并 |
 | 2. 实现 | 产品仓库 PR，描述写明 ADR 状态 | ADR 已合并为 `approved` 之后；开发可以和运行 1 并行 |
 | 3. 落地 | specs PR：ADR 从 `approved` 改为 `implemented`，按最终实现同步正文和用例证据 | 运行 2 的 PR review 通过后开，产品 PR 合并后合并 |
 
@@ -254,7 +258,7 @@ cloud v2 包括正式的 v2 前端和单体后端 v2-server，用于尽快演示
 - **label**：开 issue 时用 `node scripts/cli.ts new --label v2 --label repo:cloud ...`（正文里的 `v2` 只在 `Labels:` 行上才算），之后用 `/label v2`。运行 issue 不用自己打：bot 打开运行 issue 时从 parent 继承 `v2`；parent 之后 `/label v2` 或 `/unlabel v2`，bot 同步到它未关闭的运行 issue。正文写了"总事项：#N"、而 #N 挂着 `v2` 的 issue，打开时 bot 同样打上 `v2`。
 - **标题**：v2 事项的标题一律写成 `[v2] xxxx`，运行 issue 写成 `运行：[v2] xxxx`。`run` 默认取"运行：<parent 标题>"，parent 标题带上前缀就自动符合；用 `run --title` 自拟标题，或关闭时用 `close --title` 改成结果标题，都要保留这个格式。
 - **不走 specs 流程**（只限 `phase:1`，见"[阶段](#阶段)"）：不做 [specs 根决策门禁](../memory/rules/specs-root-decision-gate.md)，不写 ADR，不分三个运行，不登记核心用例证据；PR 描述写"v2，不涉及 specs"代替 ADR 状态。其余照旧：运行 issue、worktree、`Refs ora-space/circus#<运行 issue>`、PR 只装交付物、review 和合并。
-- **送审附截图**：v2 运行打 `status:in-review` 时，同一条评论里必须附上界面截图，否则 bot 拒绝；push 新 commit 后重新送审，也要附上新 commit 的截图。纯后端改动截一张用到它的界面。reviewer 和 owner 对照截图检视，`review:lgtm` 照旧写明审过的 commit。截图写成 Markdown 图片（`![说明](https://...)`）或网页拖拽上传生成的图片：
+- **送审附截图**：v2 运行打 `status:in-review` 时，同一条评论里必须附上界面截图，否则 bot 拒绝；push 新 commit 后重新送审，也要附上新 commit 的截图。纯后端改动截一张用到它的界面。reviewer 对照截图检视。截图写成 Markdown 图片（`![说明](https://...)`）或网页拖拽上传生成的图片：
   - 人在网页上拖拽上传，同一条评论写上 `/label status:in-review`；
   - agent 无法经 API 上传图片：把截图提交到自己 fork 上的独立分支（如 `screenshots/<运行 issue>`，不进 PR），用 `https://raw.githubusercontent.com/<login>/cloud/<commit>/<文件>` 引用，再 `node scripts/cli.ts label <运行 issue> +status:in-review --body-file <写了图片的文件>`。
 
@@ -278,11 +282,9 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 
 | label | 含义 | 可由正文设置 | 互斥 |
 |---|---|---|---|
-| `type:task` `type:bug` `type:decision` `type:question` `type:idea` | 类型：需要动手的工作、缺陷、等 owner 拍板的决策、待调研或待澄清的问题、未决定做不做的建议 | ✓ | ✓ |
-| `status:needs-owner` | 等 owner 回复、决策或授权 | ✓ | ✓ |
-| `status:in-review` | PR 待 owner 审 | ✓ | ✓ |
-| `status:needs-author` | owner 或 reviewer 已回复、决定或提出要求，等作者跟进 | ✓ | ✓ |
-| `review:lgtm` | 别人审过运行 issue 的 PR，认为可以合并（见"review 运行 issue"）；作者重新打 `status:in-review` 或有人打 `status:needs-author` 时清除 | ✗ | ✓ |
+| `type:task` `type:bug` `type:decision` `type:question` `type:idea` | 类型：需要动手的工作、缺陷、要 reviewer 达成共识的决策、待调研或待澄清的问题、未决定做不做的建议 | ✓ | ✓ |
+| `status:in-review` | 等作者指定的 reviewer 审（PR、决策或方案）；送审时至少要有一个作者以外的 assignee | ✗ | ✓ |
+| `status:needs-author` | reviewer 已回复（通过或提出修改），等作者跟进 | ✗ | ✓ |
 | `priority:p0`–`p3` | 优先级：立即、高、中、低；不设就是没有优先级 | ✓ | ✓ |
 | `repo:<name>` | 事项落在哪个 ora-space 仓库：desktop、specs、cluster、cloud、sandbox、marketplace、dept-llm-gateway、codeagent-agent-ora-plugin；跨仓库可打多个 | ✓ | ✗ |
 | `phase:1`–`phase:3` | 事项属于 Ora 的哪个阶段（见"[阶段](#阶段)"）；运行 issue 不打 | ✓ | ✓ |
@@ -292,11 +294,11 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 
 互斥的 label 族（每个 issue 至多一个值）在设置新值时自动替换旧值。
 
-- **`type:decision` 有长期价值。** 决策 issue 关闭后，标题和 `## 总结` 写明结论和理由，以后要查"当初为什么这么定"，用 `gh issue list -R ora-space/circus --state closed --label type:decision --search "<关键词>"` 就能找到。所以凡是要 owner 拍板的，都开成 `type:decision`：正文列选项、依据、代价，同时打 `status:needs-owner`。决策 issue 不开运行；owner 写下结论后作者就关闭，ADR 和实现由依赖它的 issue 承接，这些 issue 在决策关闭前只能开 preflight（见"决策的生命周期"）。
-- **status 只表示"球在谁手里"。** 其余状态不用 label：在做 = 有未关闭的运行 issue，完成 = issue 已关闭。issue 关闭时 bot 移除它的 `status:*` 和 `review:*`。
-  - 等 owner 的事，作者给自己的 issue 打 `status:needs-owner`（PR 待审打 `status:in-review`）；运行 issue 的作者改不了 parent，就打在自己的运行 issue 上。
-  - owner 回复、拍板或提出要求后，打 `/label status:needs-author`（reviewer 在别人的运行 issue 上也可以，见"review 运行 issue"），它会替换掉 `needs-owner` 或 `in-review`，作者的 `brief` 会把这个 issue 放进"等我跟进"。只是顺手评论、不需要作者动作时，直接 `/unlabel status:needs-owner`。
-  - 作者跟进后 `/unlabel status:needs-author`，或者需要 owner 再看时改回 `status:needs-owner`。
+- **`type:decision` 有长期价值。** 决策 issue 关闭后，标题和 `## 总结` 写明结论和理由，以后要查"当初为什么这么定"，用 `gh issue list -R ora-space/circus --state closed --label type:decision --search "<关键词>"` 就能找到。所以凡是要大家认可的取舍，都开成 `type:decision`：正文列选项、依据、代价，写出拟定结论后送审。决策 issue 不开运行；reviewer 同意、作者写下结论后就关闭，ADR 和实现由依赖它的 issue 承接，这些 issue 在决策关闭前只能开 preflight（见"决策的生命周期"）。
+- **status 只表示"球在谁手里"。** 其余状态不用 label：在做 = 有未关闭的运行 issue，完成 = issue 已关闭。issue 关闭时 bot 移除它的 `status:*`（以及旧的 `review:*`）。
+  - 需要别人看的事，作者指定 reviewer 后打 `status:in-review`（见"review"）；运行 issue 的作者改不了 parent，就打在自己的运行 issue 上。
+  - reviewer 回复（通过或提出修改）后打 `/label status:needs-author`，它替换掉 `in-review`，作者的 `brief` 会把这个 issue 放进"等我跟进"。
+  - 作者跟进后 `/unlabel status:needs-author`，或者需要 reviewer 再看时重新打 `status:in-review`。
   - 球传过来时，用 `node scripts/cli.ts updates N` 看对方上次之后说了什么：它以你上次发言为界，列出之后的评论、谁用斜杠命令改了状态、status 的完整轨迹。`brief` 在你负责的 issue 行尾标出"N 条新回复"（不算 bot 和纯斜杠命令）。
 
 ## CLI
@@ -306,13 +308,13 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 | 命令 | 作用 |
 |---|---|
 | `sync` | 会话开始时运行：本地 `main` 和 fork 的 `main` 对齐 `ora-space/circus` |
-| `whoami` | 当前账号是 owner 还是成员，也就是和 agent 对话的人 |
-| `brief [--mine]` | 先说明身份，再列未关闭的 issue，分组，空组不显示：待关闭（我创建的，关联 PR 已合并、被 bot 重新打开过、或 parent 已关闭的运行 issue，最优先处理）；等我跟进（我创建的 `status:needs-author`）；等 owner 的（owner 看到所有人的 `status:needs-owner` 和 `status:in-review`，已 `review:lgtm` 的在前；成员只看到自己创建的 `status:needs-owner`）；需要 review（只有成员有：assign 给我的、`status:in-review` 的运行 issue）；其余我负责的；其他。每组画成树（总事项、运行 issue），按优先级排序，标出等待的依赖 |
+| `whoami` | 当前账号及它维护的仓库（按 `MAINTAINERS.md`），也就是和 agent 对话的人 |
+| `brief [--mine]` | 先说明身份，再列未关闭的 issue，分组，空组不显示：待关闭（我创建的，关联 PR 已合并、被 bot 重新打开过、或 parent 已关闭的运行 issue，最优先处理）；等我跟进（我创建的 `status:needs-author`）；需要我 review（assign 给我、别人创建的 `status:in-review` issue）；等别人 review（我创建的 `status:in-review`，没有 reviewer 的会标出来）；其余我负责的；其他。每组画成树（总事项、运行 issue），按优先级排序，标出等待的依赖 |
 | `new --title T [--label L]... [--depend N]... [--epic N] [--body-file F]` | 新建 issue；`--label`、`--depend` 写进正文，由 bot 打上、设为依赖；`--epic` 写"总事项：#N" |
 | `run N [--preflight] [--title T] [--body-file F]` | 为 #N 开运行 issue；`--preflight` 在 #N 依赖未完成时先做。#N 是 `type:decision` 时拒绝，#N 依赖未关闭的决策时必须加 `--preflight` |
 | `updates N [--all]` | 你上次发言之后的动静：别人的评论、斜杠命令、status 轨迹、引用的 PR、关闭和重新打开、有更新的运行 issue |
 | `show N` | 完整输出 issue 和全部评论 |
-| `label N [+]L... -L... [--sha C] [--body-file F]` | 评论 `/label`、`/unlabel`；`--sha` 在评论里写明审过的 commit，打 `review:lgtm` 时要带；`--body-file` 的内容写在同一条评论里，v2 运行送审时用它附截图 |
+| `label N [+]L... -L... [--body-file F]` | 评论 `/label`、`/unlabel`；`--body-file` 的内容写在同一条评论里，v2 运行送审时用它附截图 |
 | `assign N [+]@U... -@U...` | 评论 `/assign`、`/unassign` |
 | `depend N [+]#M... -#M...` | 评论 `/depend`、`/undepend` |
 | `rerun N <repo>#<PR>...` | 在运行 issue 评论 `/rerun`，由 bot 重跑 PR 上失败的 CI（见"重跑产品仓库的 CI"） |
@@ -320,7 +322,7 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 | `cleanup N [--dry-run]` | 清理为 #N 做的本地 worktree 和分支：只限自己 fork 提出、已结束、没有额外提交、worktree 干净的 PR 分支 |
 | `worktree <repo> <type>/[<issue>-]<slug>` | 产品仓库：按需 fork 并 clone，基于最新 upstream main 建分支和 worktree |
 | `memory` | 记忆索引 |
-| `setup` | owner 用：按登记表创建 label |
+| `setup` | 有写权限的人用：按登记表创建 label |
 | `bot` | 只在 GitHub Action 里运行 |
 | `notify` | 本地只读观察指定 issue 状态并发送应用私聊；显式加载本地配置与凭据，首次建基线，不回补历史。见 [`notify/README.md`](notify/README.md) |
 
@@ -331,13 +333,13 @@ Ora 分三个阶段推进（#1017），事项用 `phase:*` label 标出属于哪
 | 看板 Status | 来自 |
 |---|---|
 | Done | issue 已关闭 |
-| Needs Owner / In Review / Needs Author | `status:needs-owner` / `status:in-review` / `status:needs-author` |
+| In Review / Needs Author | `status:in-review` / `status:needs-author` |
 | Blocked | 有未关闭的依赖 |
 | Preflight | 有未关闭的依赖，同时有 preflight 运行在做 |
 | Running | 有未关闭的运行 issue |
 | Open | 其余 |
 
-Priority 字段来自 `priority:*`。owner 的 `brief` 已经列出所有人在等 owner 的 issue（"等我处理"一组）；成员的 `brief` 只列自己创建的，全局情况看看板的 Needs Owner 和 In Review 两列。
+Priority 字段来自 `priority:*`。`brief` 只列和自己有关的 issue，全局情况看看板的 In Review 和 Needs Author 两列。
 
 ## Bot
 
