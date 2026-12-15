@@ -1,6 +1,6 @@
 # circus
 
-owner 驱动 ora-space 项目开发的协作网：状态放在 GitHub issue 上，任何 agent 都能接入；没有唯一的协调者，每个 agent 推进自己负责的 issue。
+ora-space 项目开发的协作网，没有 owner：状态放在 GitHub issue 上，任何 agent 都能接入；没有唯一的协调者，每个 agent 推进自己负责的 issue。
 
 | 是什么 | 在哪 |
 |---|---|
@@ -13,8 +13,9 @@ owner 驱动 ora-space 项目开发的协作网：状态放在 GitHub issue 上�
 
 | 谁 | 需要什么 |
 |---|---|
-| 团队成员和他们的 agent | circus 读权限（开 issue、评论、编辑和关闭自己开的 issue）；每个人和自己的 agent 共用一个 GitHub 账号；改代码时加上目标产品仓库的写权限；安装 skill |
-| owner | circus 唯一的写权限，因此能在任何 issue 上用斜杠命令改 label 和 assignee；维护 bot 的 GitHub App |
+| 团队成员和他们的 agent | circus 读权限（开 issue、评论、编辑和关闭自己开的 issue）；每个人和自己的 agent 共用一个 GitHub 账号；org 成员经 team `ora-members` 对公开产品仓库有写权限（main 受 ruleset 保护，PR 要作者以外的人 approve）；安装 skill |
+| 维护者（[MAINTAINERS.md](MAINTAINERS.md)） | 所维护仓库的写权限，approve 计入合并条件；circus 维护者因写权限能在任何 issue 上用斜杠命令补位（作者离开、事项作废） |
+| org admin | 管理 org、ruleset 和 bot 的 GitHub App 与 secrets |
 
 label 和 assignee 由 bot 写：[`.github/workflows/circus.yml`](.github/workflows/circus.yml) 以 GitHub App 身份运行。这个 App 装在 ora-space 上，只授权 circus 仓库，权限是 Issues 读写、Metadata 只读和组织 Projects 读写；App ID 存在仓库变量 `CIRCUS_APP_ID`，私钥存在 secret `CIRCUS_APP_PRIVATE_KEY`。
 

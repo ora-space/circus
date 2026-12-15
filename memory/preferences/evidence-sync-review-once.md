@@ -12,4 +12,4 @@ scope: ora-space
 - "尚缺"的每一项要么有了直接证据，要么已明确写为剩余缺口，并写清由谁承接、不再等本 task 补。
 - PR 描述和用例同步到最终状态，head 固定。
 
-在此之前不打 `status:in-review` / `status:needs-owner`。需要 owner 拍板的事单独在 issue 里提，不和送审混在一起。
+在此之前不打 `status:in-review`。需要 reviewer 认可的取舍单独在 issue 里提，不和送审混在一起。
