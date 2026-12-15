@@ -9,7 +9,8 @@
 //   - links runs to their parent and reports their summary back (see lib/run.ts),
 //   - refuses runs of decisions, makes runs of issues waiting on a decision preflights, and
 //     turns preflights into runs once their parent has no open dependencies,
-//   - lets others review runs awaiting review (review:lgtm, status:needs-author),
+//   - puts an issue in review only when it has a reviewer (an assignee besides the author),
+//     and lets reviewers hand it back (status:needs-author),
 //   - keeps v2 work labelled v2: runs and sub-items inherit it, and a v2 run goes to
 //     review only with a screenshot of the UI in the same comment,
 //   - re-runs the failed CI of a run's product PR for members, who cannot re-run it themselves,
@@ -39,9 +40,9 @@ const OPENING_MS = 60_000;
 const names = (issue: Issue) => issue.labels.map((l) => l.name);
 const logins = (issue: Issue) => issue.assignees.map((a) => a.login);
 
-// Whoever may write to the repository (the owner) has the author's rights on every issue.
-// Their manual edits are still reverted: the owner's agents share the owner's account, and
-// only commands leave a trace and go through the registry.
+// Whoever may write to the repository (circus maintainers and admins) has the author's rights
+// on every issue, to repair what an absent author left behind. Their manual edits are still
+// reverted: only commands leave a trace and go through the registry.
 // isWriter is lazy so the permission lookup only happens for non-authors.
 export function authorize(cmd: SlashCommand, actor: string, issue: Issue, isWriter: () => boolean): string | null {
   const author = issue.user.login;
@@ -50,10 +51,10 @@ export function authorize(cmd: SlashCommand, actor: string, issue: Issue, isWrit
   switch (cmd.verb) {
     case 'label':
     case 'unlabel':
-      if (parentOf(issue.body) === null || !logins(issue).includes(actor)) return `只有${who}可以修改 label`;
-      return cmd.args.every((l) => REVIEWER_LABELS[cmd.verb as 'label' | 'unlabel'].includes(l))
+      if (!logins(issue).includes(actor)) return `只有${who}可以修改 label`;
+      return cmd.verb === 'label' && cmd.args.every((l) => l === NEEDS_AUTHOR)
         ? null
-        : `只有${who}可以修改 label；reviewer（运行 issue 的 assignee）只能 \`/label ${LGTM}\`、\`/label ${NEEDS_AUTHOR}\`、\`/unlabel ${LGTM}\``;
+        : `只有${who}可以修改 label；reviewer（作者以外的 assignee）只能 \`/label ${NEEDS_AUTHOR}\``;
     case 'depend':
     case 'undepend':
       return `只有${who}可以修改依赖`;
@@ -68,13 +69,13 @@ export function authorize(cmd: SlashCommand, actor: string, issue: Issue, isWrit
   }
 }
 
-// On a run, the assignees are the reviewers its author asked for. Besides the owner, they may
-// approve a run awaiting review with review:lgtm, or hand it back with status:needs-author
-// (which then replaces status:in-review).
-export const LGTM = 'review:lgtm';
-const IN_REVIEW = 'status:in-review';
+// The assignees besides the author are the reviewers the author asked for, on any issue.
+// An issue goes into review only with one; a reviewer hands it back with status:needs-author
+// (which then replaces status:in-review), whether approving or asking for changes.
+export const IN_REVIEW = 'status:in-review';
 const NEEDS_AUTHOR = 'status:needs-author';
-const REVIEWER_LABELS = { label: [LGTM, NEEDS_AUTHOR], unlabel: [LGTM] };
+const reviewersOf = (author: string, assignees: string[]) => assignees.filter((u) => u.toLowerCase() !== author.toLowerCase());
+const NO_REVIEWER = `送审要先指定 reviewer：在同一条评论里 \`/assign @某人\`（作者以外的人）再 \`/label ${IN_REVIEW}\``;
 
 // A rendered image: Markdown `![..](https://..)` or an HTML <img> (what GitHub's upload inserts).
 export const hasScreenshot = (text: string | null | undefined) =>
@@ -82,17 +83,8 @@ export const hasScreenshot = (text: string | null | undefined) =>
 
 const SCREENSHOT_RULE = `v2 运行送审要在同一条评论里附界面截图（Markdown 图片或网页上传的图片）`;
 
-// A commit SHA (7–40 hex digits, at least one digit) says which revision an lgtm approved.
-const COMMIT_SHA = /(?<![\w])(?=[a-f]*\d)[0-9a-f]{7,40}(?![\w])/;
-
 // Why adding a review label is refused given the labels so far; null when allowed.
 function reviewRule(label: string, actor: string, issue: Issue, labels: string[], comment: string, isWriter: () => boolean): string | null {
-  if (label === LGTM) {
-    if (parentOf(issue.body) === null) return `${LGTM} 只用于运行 issue`;
-    if (actor === issue.user.login) return `作者不能给自己的运行 issue 打 ${LGTM}`;
-    if (!labels.includes(IN_REVIEW)) return `只能在 ${IN_REVIEW} 时打 ${LGTM}`;
-    if (!COMMIT_SHA.test(comment)) return `评论里要写明审过的 commit SHA`;
-  }
   if (label === IN_REVIEW && parentOf(issue.body) !== null && labels.includes(V2) && !hasScreenshot(comment)) return SCREENSHOT_RULE;
   if (label === NEEDS_AUTHOR && actor !== issue.user.login && !isWriter() && !labels.includes(IN_REVIEW)) {
     return `reviewer 只能在 ${IN_REVIEW} 时打 ${NEEDS_AUTHOR}`;
@@ -162,6 +154,9 @@ function applyCommands(gh: GitHub, issue: Issue, actor: string, commands: SlashC
   // Labels are applied in command order, so review rules see the labels set before them.
   const current = names(issue);
   let labels = current;
+  // Assignees after each command; review readiness is judged on them once the comment is done,
+  // so `/assign` and `/label status:in-review` work together in either order.
+  let assignees = logins(issue);
   for (const cmd of commands) {
     const line = `\`/${cmd.verb}${cmd.args.length ? ' ' + cmd.args.join(' ') : ''}\``;
     if (!cmd.args.length) {
@@ -188,14 +183,13 @@ function applyCommands(gh: GitHub, issue: Issue, actor: string, commands: SlashC
         }
         labels = applyLabels(labels, [l], []);
         accepted.push(l);
-        // A new revision to review, or changes requested: an earlier lgtm no longer holds.
-        if (l === IN_REVIEW || l === NEEDS_AUTHOR) labels = labels.filter((x) => x !== LGTM);
       }
     } else if (cmd.verb === 'unlabel') {
       // Any other label may be removed, including ones from before the registry.
       labels = applyLabels(labels, [], cmd.args.filter((l) => !isBotLabel(l)));
     } else if (cmd.verb === 'assign') {
       const after = gh.addAssignees(issue.number, cmd.args);
+      assignees = after;
       const skipped = cmd.args.filter((u) => !after.includes(u));
       if (skipped.length) errors.push(`${line}：GitHub 拒绝 assign ${skipped.map((u) => `@${u}`).join(' ')}（不是协作者？）`);
     } else if (cmd.verb === 'depend') {
@@ -219,7 +213,15 @@ function applyCommands(gh: GitHub, issue: Issue, actor: string, commands: SlashC
       }
     } else {
       gh.removeAssignees(issue.number, cmd.args);
+      assignees = assignees.filter((u) => !cmd.args.includes(u));
     }
+  }
+  if (accepted.includes(IN_REVIEW) && labels.includes(IN_REVIEW) && !reviewersOf(issue.user.login, assignees).length) {
+    // Back to the status it had before this comment.
+    labels = [...labels.filter((l) => l !== IN_REVIEW), ...current.filter((l) => l.startsWith('status:') && l !== IN_REVIEW && !labels.includes(l))];
+    if (labels.length === current.length && labels.every((l) => current.includes(l))) labels = current;
+    accepted.splice(accepted.indexOf(IN_REVIEW), 1);
+    errors.push(`\`/label ${IN_REVIEW}\`：${NO_REVIEWER}`);
   }
   if (labels.join('\n') !== current.join('\n')) gh.setLabels(issue.number, labels);
   if (labels.includes(V2) !== current.includes(V2) && parentOf(issue.body) === null) syncV2(gh, issue.number, labels.includes(V2));
@@ -291,11 +293,7 @@ function openRun(gh: GitHub, run: Issue, parent: number): number | null {
   const waiting = openRefs(blockers);
   const preflight = kind.label === PREFLIGHT_LABEL;
   const current = names(gh.getIssue(run.number));
-  let next = applyLabels(current, [...labelsFromBody(run.body), kind.label, ...(names(item).includes(V2) ? [V2] : [])], []);
-  if (next.includes(V2) && next.includes(IN_REVIEW) && !hasScreenshot(run.body)) {
-    next = next.filter((l) => l !== IN_REVIEW);
-    gh.comment(run.number, `没有打上 \`${IN_REVIEW}\`：${SCREENSHOT_RULE}。`);
-  }
+  const next = applyLabels(current, [...labelsFromBody(run.body), kind.label, ...(names(item).includes(V2) ? [V2] : [])], []);
   if (next.join('\n') !== current.join('\n')) gh.setLabels(run.number, next);
   gh.addSubIssue(parent, run.id);
   // Fallback for runs opened without a prior /assign on the parent.

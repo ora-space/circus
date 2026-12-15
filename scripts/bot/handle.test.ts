@@ -22,7 +22,7 @@ const newIssue = (fields: Partial<Issue>): Issue => ({
 
 // In-memory issue store that records writes. `state` is issue #1; `add` puts more issues
 // in the store. Writes to #1 are logged bare, writes to other issues are prefixed "#n ".
-function fakeGitHub(issue: Partial<Issue> = {}, assignable = ['alice', 'bob', 'carol', 'owner'], writers = ['owner']) {
+function fakeGitHub(issue: Partial<Issue> = {}, assignable = ['alice', 'bob', 'carol', 'maint'], writers = ['maint']) {
   const store = new Map<number, Issue>();
   // Product PRs by "repo#n", workflow runs by head SHA, and runs whose re-run GitHub refuses.
   const pulls = new Map<string, Pull>();
@@ -217,13 +217,13 @@ test('comments without commands do nothing', () => {
 
 test('repository writers have the author\'s rights on every issue', () => {
   const f = fakeGitHub({ labels: [{ name: 'legacy' }], assignees: [{ login: 'bob' }] });
-  commentEvent(f, 'owner', '/label repo:desktop\n/unlabel legacy\n/unassign @bob\n/assign @owner');
-  assert.deepEqual(f.log, ['permission owner', 'unassign bob', 'assign owner', 'labels repo:desktop', 'react 42 +1']);
+  commentEvent(f, 'maint', '/label repo:desktop\n/unlabel legacy\n/unassign @bob\n/assign @maint');
+  assert.deepEqual(f.log, ['permission maint', 'unassign bob', 'assign maint', 'labels repo:desktop', 'react 42 +1']);
 });
 
 test('manual edits by writers are still reverted', () => {
   const f = fakeGitHub({ labels: [{ name: 'repo:specs' }], updated_at: '2026-10-02T00:00:00Z' });
-  handle({ name: 'issues', payload: { action: 'labeled', issue: f.state, sender: user('owner'), label: { name: 'repo:specs' } } }, f.gh);
+  handle({ name: 'issues', payload: { action: 'labeled', issue: f.state, sender: user('maint'), label: { name: 'repo:specs' } } }, f.gh);
   assert.equal(f.log[0], 'labels ');
 });
 
@@ -239,72 +239,66 @@ test('authorize lets the author do everything without a permission lookup', () =
 const reviewed = (labels: string[] = ['status:in-review']) =>
   fakeGitHub({ body: 'Parent: #9', labels: ['run', ...labels].map((name) => ({ name })), assignees: [{ login: 'bob' }, { login: 'carol' }] });
 
-test('reviewers approve someone else\'s run awaiting review with a commit SHA', () => {
-  const f = reviewed();
-  commentEvent(f, 'bob', '审过 a1b2c3d，可以合并\n/label review:lgtm');
-  assert.deepEqual(f.log, ['permission bob', 'labels run status:in-review review:lgtm', 'react 42 +1']);
-
-  const g = reviewed();
-  commentEvent(g, 'bob', '/label review:lgtm');
-  assert.match(g.log.at(-1)!, /`\/label review:lgtm`：评论里要写明审过的 commit SHA/);
-  assert.equal(g.log.filter((l) => l.startsWith('labels')).length, 0);
-});
-
-test('lgtm needs a run awaiting review, and never comes from its author', () => {
-  for (const [f, actor, why] of [
-    [reviewed(['status:needs-owner']), 'bob', /只能在 status:in-review 时打/],
-    [reviewed(), 'alice', /作者不能给自己的运行 issue 打/],
-    [fakeGitHub({ labels: [{ name: 'status:in-review' }] }), 'owner', /只用于运行 issue/],
-  ] as const) {
-    commentEvent(f, actor, 'a1b2c3d\n/label review:lgtm');
-    assert.match(f.log.at(-1)!, why);
-    assert.equal(f.log.filter((l) => l.startsWith('labels')).length, 0);
+test('review needs a reviewer besides the author, judged after the whole comment', () => {
+  for (const body of ['/label status:in-review\n/assign @bob', '/assign @bob\n/label status:in-review']) {
+    const f = fakeGitHub();
+    commentEvent(f, 'alice', body);
+    assert.ok(f.log.includes('labels status:in-review'), body);
+    assert.equal(f.log.at(-1), 'react 42 +1');
   }
+  for (const body of ['/label status:in-review', '/assign @alice\n/label status:in-review', '/assign @bob\n/unassign @bob\n/label status:in-review']) {
+    const f = fakeGitHub({ labels: [{ name: 'status:needs-author' }, { name: 'type:task' }] });
+    commentEvent(f, 'alice', body);
+    assert.equal(f.log.filter((l) => l.startsWith('labels')).length, 0, body);
+    assert.match(f.log.at(-1)!, /`\/label status:in-review`：送审要先指定 reviewer/);
+  }
+  // Asking again for review after a new push keeps the reviewers it has.
+  const g = reviewed(['status:needs-author']);
+  commentEvent(g, 'alice', '/label status:in-review');
+  assert.deepEqual(g.log, ['labels run status:in-review', 'react 42 +1']);
 });
 
-test('reviewers hand a run awaiting review back to its author, which drops the lgtm', () => {
-  const f = reviewed(['status:in-review', 'review:lgtm']);
+test('review works the same on issues that are not runs, such as decisions', () => {
+  const f = fakeGitHub({ labels: [{ name: 'type:decision' }] });
+  commentEvent(f, 'alice', '拟定结论如上\n/assign @bob\n/label status:in-review');
+  assert.deepEqual(f.log, ['assign bob', 'labels type:decision status:in-review', 'react 42 +1']);
+  commentEvent(f, 'bob', '同意\n/label status:needs-author');
+  assert.deepEqual(f.log.slice(-3), ['permission bob', 'labels type:decision status:needs-author', 'react 42 +1']);
+});
+
+test('reviewers hand an issue awaiting review back to its author', () => {
+  const f = reviewed();
   commentEvent(f, 'carol', '/label status:needs-author');
   assert.deepEqual(f.log, ['permission carol', 'labels run status:needs-author', 'react 42 +1']);
 
-  const g = reviewed(['status:needs-owner']);
+  const g = reviewed(['status:needs-author']);
   commentEvent(g, 'carol', '/label status:needs-author');
   assert.match(g.log.at(-1)!, /reviewer 只能在 status:in-review 时打 status:needs-author/);
 });
 
-test('reviewers may retract an lgtm but touch nothing else', () => {
-  const f = reviewed(['status:in-review', 'review:lgtm']);
-  commentEvent(f, 'bob', '/unlabel review:lgtm');
-  assert.deepEqual(f.log, ['permission bob', 'labels run status:in-review', 'react 42 +1']);
-
-  for (const body of ['/label priority:p1', '/unlabel status:in-review', '/label review:lgtm status:needs-owner']) {
+test('reviewers touch nothing but status:needs-author, and review labels are gone', () => {
+  for (const body of ['/label priority:p1', '/unlabel status:in-review', '/unlabel status:needs-author']) {
     const g = reviewed();
-    commentEvent(g, 'bob', `a1b2c3d\n${body}`);
-    assert.match(g.log.at(-1)!, /reviewer（运行 issue 的 assignee）只能/);
+    commentEvent(g, 'bob', body);
+    assert.match(g.log.at(-1)!, /reviewer（作者以外的 assignee）只能/);
   }
-  const h = fakeGitHub({ labels: [{ name: 'status:in-review' }], assignees: [{ login: 'bob' }] });
-  commentEvent(h, 'bob', '/label status:needs-author');
-  assert.match(h.log.at(-1)!, /只有作者 @alice 和有写权限的人可以修改 label$/);
+  const h = reviewed();
+  commentEvent(h, 'alice', '/label review:lgtm');
+  assert.match(h.log.at(-1)!, /未登记的 label review:lgtm/);
 });
 
-test('only the run\'s assignees and the owner review it', () => {
+test('only the assignees and maintainers review', () => {
   const f = reviewed();
-  commentEvent(f, 'mallory', 'a1b2c3d\n/label review:lgtm\n/label status:needs-author');
+  commentEvent(f, 'mallory', '/label status:needs-author');
   assert.equal(f.log.filter((l) => l.startsWith('labels')).length, 0);
   assert.match(f.log.at(-1)!, /只有作者 @alice 和有写权限的人可以修改 label$/m);
 
   const g = reviewed();
-  commentEvent(g, 'owner', 'a1b2c3d\n/label review:lgtm');
-  assert.deepEqual(g.log, ['permission owner', 'labels run status:in-review review:lgtm', 'react 42 +1']);
+  commentEvent(g, 'maint', '/label status:needs-author');
+  assert.deepEqual(g.log, ['permission maint', 'labels run status:needs-author', 'react 42 +1']);
 });
 
-test('the author asking for review again drops the lgtm', () => {
-  const f = reviewed(['status:in-review', 'review:lgtm']);
-  commentEvent(f, 'alice', '/label status:in-review');
-  assert.deepEqual(f.log, ['labels run status:in-review', 'react 42 +1']);
-});
-
-test('closing drops review labels along with status', () => {
+test('closing drops leftover review labels along with status', () => {
   const f = reviewed(['status:in-review', 'review:lgtm']);
   f.state.state = 'closed';
   f.state.body = '## 总结\n\n合并了\n\n---\n\nParent: #9';
@@ -380,10 +374,10 @@ function fakeBoard() {
 }
 
 test('board: an opened issue is mirrored with its status and priority', () => {
-  const f = fakeGitHub({ body: 'status:needs-owner priority:p1' });
+  const f = fakeGitHub({ body: 'type:task priority:p1' });
   const b = fakeBoard();
   handle({ name: 'issues', payload: { action: 'opened', issue: f.state, sender: user('alice') } }, f.gh, b.board);
-  assert.deepEqual(b.synced, ['I_1 Needs Owner P1']);
+  assert.deepEqual(b.synced, ['I_1 Open P1']);
 });
 
 test('board: runs are not mirrored, their parent turns Running and back', () => {
@@ -399,7 +393,7 @@ test('board: runs are not mirrored, their parent turns Running and back', () => 
 });
 
 test('closing with a summary drops status labels and shows Done', () => {
-  const f = fakeGitHub({ state: 'closed', body: '## 总结\n\nok', labels: [{ name: 'status:needs-owner' }, { name: 'type:decision' }] });
+  const f = fakeGitHub({ state: 'closed', body: '## 总结\n\nok', labels: [{ name: 'status:in-review' }, { name: 'type:decision' }] });
   const b = fakeBoard();
   handle({ name: 'issues', payload: { action: 'closed', issue: f.state, sender: user('alice') } }, f.gh, b.board);
   assert.deepEqual(f.log, ['labels type:decision']);
@@ -474,8 +468,8 @@ test('/depend and /undepend follow the label permissions', () => {
   commentEvent(f, 'bob', '/undepend #2');
   assert.match(f.log[1], /只有作者 @alice 和有写权限的人可以修改依赖/);
   f.log.length = 0;
-  commentEvent(f, 'owner', '/undepend #2');
-  assert.deepEqual(f.log, ['permission owner', 'undepend 2', 'react 42 +1']);
+  commentEvent(f, 'maint', '/undepend #2');
+  assert.deepEqual(f.log, ['permission maint', 'undepend 2', 'react 42 +1']);
 });
 
 test('closing a blocker tells each open dependent what is left and resyncs it', () => {
@@ -600,13 +594,13 @@ test('preflight is kept on preflights, reverted elsewhere, and refused by comman
 
 test('closing someone else\'s issue is undone unless the summary records why', () => {
   const f = fakeGitHub({ state: 'closed', body: '## 总结\n\n完成', labels: [{ name: 'status:in-review' }] });
-  handle({ name: 'issues', payload: { action: 'closed', issue: f.state, sender: user('owner') } }, f.gh);
+  handle({ name: 'issues', payload: { action: 'closed', issue: f.state, sender: user('maint') } }, f.gh);
   assert.equal(f.log[0], 'reopen');
-  assert.match(f.log[1], /^comment @owner 这个 issue 应由作者 @alice 关闭，已重新打开/);
+  assert.match(f.log[1], /^comment @maint 这个 issue 应由作者 @alice 关闭，已重新打开/);
   assert.equal(f.log.length, 2);
 
-  const g = fakeGitHub({ state: 'closed', body: '## 总结\n\n由 @owner 代作者 @alice 关闭：作者已离开\n\n完成' });
-  handle({ name: 'issues', payload: { action: 'closed', issue: g.state, sender: user('owner') } }, g.gh);
+  const g = fakeGitHub({ state: 'closed', body: '## 总结\n\n由 @maint 代作者 @alice 关闭：作者已离开\n\n完成' });
+  handle({ name: 'issues', payload: { action: 'closed', issue: g.state, sender: user('maint') } }, g.gh);
   assert.deepEqual(g.log, []);
 });
 
@@ -632,7 +626,7 @@ function rerunFixture(prBody = 'Refs ora-space/circus#1') {
 }
 
 test('/rerun re-runs the failed jobs of the newest run per workflow and links them', () => {
-  for (const [actor, arg] of [['alice', 'desktop#7'], ['bob', 'https://github.com/ora-space/desktop/pull/7'], ['owner', 'desktop#7']]) {
+  for (const [actor, arg] of [['alice', 'desktop#7'], ['bob', 'https://github.com/ora-space/desktop/pull/7'], ['maint', 'desktop#7']]) {
     const f = rerunFixture();
     commentEvent(f, actor, `/rerun ${arg}`);
     assert.deepEqual(f.log.filter((l) => !l.startsWith('permission')), [
@@ -643,7 +637,7 @@ test('/rerun re-runs the failed jobs of the newest run per workflow and links th
   }
 });
 
-test('/rerun is for the run\'s author, assignees and the owner, on runs only', () => {
+test('/rerun is for the run\'s author, assignees and maintainers, on runs only', () => {
   const f = rerunFixture();
   commentEvent(f, 'carol', '/rerun desktop#7');
   assert.equal(f.log.filter((l) => l.startsWith('rerun')).length, 0);
@@ -704,7 +698,7 @@ test('v2: labelling the parent v2 or not carries over to its open runs', () => {
 });
 
 test('v2: a v2 run goes to review only with a screenshot in the same comment', () => {
-  const run = () => fakeGitHub({ body: 'Parent: #9', labels: [{ name: 'run' }, { name: 'v2' }] });
+  const run = () => fakeGitHub({ body: 'Parent: #9', labels: [{ name: 'run' }, { name: 'v2' }], assignees: [{ login: 'bob' }] });
   const f = run();
   commentEvent(f, 'alice', '/label status:in-review');
   assert.match(f.log.at(-1)!, /v2 运行送审要在同一条评论里附界面截图/);
@@ -719,14 +713,14 @@ test('v2: a v2 run goes to review only with a screenshot in the same comment', (
   commentEvent(h, 'alice', '`![x](https://a/b.png)`\n/label status:in-review');
   assert.match(h.log.at(-1)!, /附界面截图/);
 
-  const plain = fakeGitHub({ body: 'Parent: #9', labels: [{ name: 'run' }] });
+  const plain = fakeGitHub({ body: 'Parent: #9', labels: [{ name: 'run' }], assignees: [{ login: 'bob' }] });
   commentEvent(plain, 'alice', '/label status:in-review');
   assert.deepEqual(plain.log, ['labels run status:in-review', 'react 42 +1']);
 });
 
-test('v2: a v2 run opened as in-review without a screenshot is not', () => {
+test('a status written in the body is not set: review needs a reviewer first', () => {
   const f = fakeGitHub({ labels: [{ name: 'v2' }], assignees: [{ login: 'bob' }] });
   opened(f, f.add({ number: 2, user: { login: 'bob' }, body: 'Parent: #1\n\nstatus:in-review' }));
-  assert.match(f.log[0], /没有打上 `status:in-review`/);
-  assert.equal(f.log[1], '#2 labels run v2');
+  assert.equal(f.log[0], '#2 labels run v2');
+  assert.ok(!f.log.some((l) => l.includes('status:in-review')));
 });
