@@ -1,32 +1,22 @@
 {
   "enabled": false,
   "transport": "feishu-app",
-  "ownerRecipients": [],
   "initialStatus": {
-    "needs-owner": true,
     "in-review": true,
     "needs-author": false
   },
   "statusTransitions": {
     "none->none": false,
-    "none->needs-owner": true,
     "none->in-review": true,
     "none->needs-author": true,
-    "needs-owner->none": false,
-    "needs-owner->needs-owner": false,
-    "needs-owner->in-review": true,
-    "needs-owner->needs-author": true,
     "in-review->none": false,
-    "in-review->needs-owner": true,
     "in-review->in-review": false,
     "in-review->needs-author": true,
     "needs-author->none": false,
-    "needs-author->needs-owner": true,
     "needs-author->in-review": true,
     "needs-author->needs-author": false
   },
   "events": {
-    "owner_request_updated": true,
     "author_request_updated": true,
     "review_requested_for_new_revision": true,
     "review_requested_again_same_revision": true,
@@ -37,9 +27,6 @@
     "participant_removed": true,
     "reviewer_removed_during_review": true,
     "last_reviewer_removed": true,
-    "lgtm_added": true,
-    "lgtm_withdrawn": true,
-    "lgtm_invalidated_by_revision": true,
     "last_blocker_closed": true,
     "last_blocker_removed": true,
     "execution_resumed_after_handoff": true,

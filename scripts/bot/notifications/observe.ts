@@ -24,7 +24,7 @@ export function snapshot(gh: GitHub, repo: string, n: number, pulls?: (n: number
     blockers: gh.blockedBy(n).filter(i => i.state === 'open').map(i => i.number).sort((a,b) => a-b),
     runs: gh.subIssues(n).filter(i => parentOf(i.body) === n).map(i => ({ number: i.number, author: i.user.login, open: i.state === 'open',
       preflight: i.labels.some(l => l.name === PREFLIGHT_LABEL) })),
-    lgtm: issue.labels.some(l => l.name === 'review:lgtm'), preflight: issue.labels.some(l => l.name === PREFLIGHT_LABEL), prs, prsKnown,
+    preflight: issue.labels.some(l => l.name === PREFLIGHT_LABEL), prs, prsKnown,
   };
 }
 export function eventCause(event: Event): Cause {

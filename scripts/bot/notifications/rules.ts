@@ -5,7 +5,7 @@ export interface Run { number: number; author: string; open: boolean; preflight?
 export interface Pull { key: string; sha: string; state: 'open' | 'merged' | 'closed'; url: string }
 export interface Snapshot {
   number: number; title: string; url: string; author: string; open: boolean; status: Status; assignees: string[];
-  parent: number | null; parentOpen: boolean; blockers: number[]; runs: Run[]; lgtm: boolean; prs: Pull[];
+  parent: number | null; parentOpen: boolean; blockers: number[]; runs: Run[]; prs: Pull[];
   preflight?: boolean; // A run started before its parent's dependencies closed; absent in older stored snapshots.
   handoffId?: string; // Local request generation, including requests whose notification switch is off.
   prsKnown?: boolean;
@@ -25,13 +25,14 @@ export interface Candidate {
 export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const canonical = (xs: string[]) => [...new Set(xs.map(x => x.toLowerCase()))];
 const active = (s: Snapshot) => s.runs.filter(r => r.open);
-const reviewers = (s: Snapshot) => s.parent !== null ? s.assignees.filter(u => u.toLowerCase() !== s.author.toLowerCase()) : [];
+// The assignees besides the author are the reviewers the author asked for, on any issue.
+const reviewers = (s: Snapshot) => s.assignees.filter(u => u.toLowerCase() !== s.author.toLowerCase());
 const executors = (s: Snapshot) => {
   const runs = active(s).map(r => r.author);
   return runs.length ? runs : s.parent !== null ? [s.author] : s.assignees.length ? s.assignees : [s.author];
 };
-// A run with reviewers is reviewed by them; the owner hears of it once it has an lgtm, or when no reviewer is left.
-export const reviewRecipients = (s: Snapshot, owners: string[]) => reviewers(s).length ? reviewers(s) : owners;
+// A review goes to the reviewers only; without one nobody hears of it (the bot refuses that state).
+export const reviewRecipients = (s: Snapshot) => reviewers(s);
 export const revisions = (s: Snapshot) => hash(s.prs.map(p => [p.key, p.sha]).sort());
 export function candidates(before: Snapshot | undefined, after: Snapshot, cause: Cause, config: NotificationConfig): Candidate[] {
   if (!config.enabled || !cause.actor || cause.actor.endsWith('[bot]')) return [];
@@ -42,9 +43,7 @@ export function candidates(before: Snapshot | undefined, after: Snapshot, cause:
       : config.events[key as keyof typeof config.events];
     if (!enabled) return;
     for (const recipient of canonical(users).filter(u => u !== cause.actor.toLowerCase())) {
-      const actualGuard = guard.kind === 'status' && after.status === 'in-review' && after.parent !== null && !config.ownerRecipients.includes(recipient)
-        ? { ...guard, kind: 'status-reviewer' } : guard;
-      out.push({ key, issue: after.number, recipient, reason, guard: actualGuard, actor: cause.actor, // Original case for display; Feishu lookups ignore case.
+      out.push({ key, issue: after.number, recipient, reason, guard, actor: cause.actor, // Original case for display; Feishu lookups ignore case.
         source: cause.id, url: cause.sourceUrl ?? (cause.issue !== undefined && cause.issue !== after.number
           ? after.url.replace(/\/issues\/\d+$/, `/issues/${cause.issue}`) : after.url), title: after.title,
         context: { parent: after.parent,
@@ -56,11 +55,9 @@ export function candidates(before: Snapshot | undefined, after: Snapshot, cause:
     }
   };
   const handoff = (key: string) => {
-    const users = after.status === 'needs-author' ? [after.author] : after.status === 'in-review'
-      ? reviewRecipients(after, config.ownerRecipients) : config.ownerRecipients;
-    const reason = after.status === 'needs-author' ? '请跟进已回复的结论或修改要求'
-      : after.status === 'in-review' ? '请审查当前交付（是否合并仍由 owner 决定）' : '请回复、决策或授权';
-    add(key, users, reason, { kind: 'status', value: after.status, handoffId: after.handoffId,
+    const review = after.status === 'in-review';
+    add(key, review ? reviewRecipients(after) : [after.author], review ? '请审查当前交付' : '请跟进 reviewer 的回复',
+      { kind: review ? 'status-reviewer' : 'status', value: after.status, handoffId: after.handoffId,
       ...(after.status === 'in-review' && after.prsKnown !== false ? { revision: revisions(after) } : {}) });
   };
   if (!before) {
@@ -83,38 +80,27 @@ export function candidates(before: Snapshot | undefined, after: Snapshot, cause:
       handoff(`statusTransitions.${before.status}->${after.status}`);
     } else if (before.status === after.status && (cause.issue === undefined || cause.issue === after.number) && cause.requests?.includes(`status:${after.status}`)) {
       handoff(after.status === 'in-review' ? before.prsKnown !== false && after.prsKnown !== false && (before.reviewVersion ?? revisions(before)) !== revisions(after)
-        ? 'review_requested_for_new_revision' : 'review_requested_again_same_revision'
-        : after.status === 'needs-owner' ? 'owner_request_updated' : 'author_request_updated');
+        ? 'review_requested_for_new_revision' : 'review_requested_again_same_revision' : 'author_request_updated');
     }
   }
   const assigned = after.assignees.filter(u => !canonical(before.assignees).includes(u.toLowerCase()));
-  if (after.parent === null && cause.kind !== 'opened') add('participant_assigned', assigned, '请参与此事项，先查看当前阶段与依赖', { kind: 'assigned' });
-  if (after.parent !== null && before.status === 'in-review' && after.status === 'in-review') {
-    add('reviewer_assigned_during_review', assigned.filter(u => u !== after.author), '请审查此运行的交付', { kind: 'reviewer' });
-  }
+  const reviewing = before.status === 'in-review' && after.status === 'in-review';
+  if (reviewing) {
+    add('reviewer_assigned_during_review', assigned.filter(u => u.toLowerCase() !== after.author.toLowerCase()), '请审查此事项的交付', { kind: 'reviewer' });
+  } else if (after.parent === null && cause.kind !== 'opened') add('participant_assigned', assigned, '请参与此事项，先查看当前阶段与依赖', { kind: 'assigned' });
   const removed = before.assignees.filter(u => !canonical(after.assignees).includes(u.toLowerCase()));
-  const activity = after.parent !== null ? before.status === 'in-review' : before.status === 'none' && !before.blockers.length;
-  if (activity) for (const user of removed) {
+  const review = before.status === 'in-review';
+  const activity = review || (after.parent === null && before.status === 'none' && !before.blockers.length);
+  // The author was never their own reviewer.
+  if (activity) for (const user of review ? removed.filter(u => u.toLowerCase() !== after.author.toLowerCase()) : removed) {
     const self = user.toLowerCase() === cause.actor.toLowerCase();
-    add(after.parent !== null ? self ? 'reviewer_left_during_review' : 'reviewer_removed_during_review'
+    add(review ? self ? 'reviewer_left_during_review' : 'reviewer_removed_during_review'
       : self ? 'participant_left' : 'participant_removed', self ? [after.author] : [user],
       self ? '协作者已退出，请确认剩余安排' : '你此前的执行或审查指派已撤回', { kind: 'removed', value: user.toLowerCase() });
   }
-  if (after.parent !== null && before.status === 'in-review' && after.status === 'in-review' && reviewers(before).length && !reviewers(after).length) {
-    add('last_reviewer_removed', config.ownerRecipients, '运行已没有 reviewer，交付改由 owner 审查', { kind: 'unreviewed' });
-  }
-  // An lgtm asks the owner to decide on merging; a withdrawn lgtm is news for the run's author;
-  // a cleared lgtm asks its reviewers to look again.
-  if (after.status === 'in-review' && after.parent !== null) {
-    if (!before.lgtm && after.lgtm) add('lgtm_added', config.ownerRecipients, '已有审查认可，请决定是否合并', { kind: 'lgtm', value: revisions(after) });
-    const rerequested = before.status === after.status && cause.requests?.includes('status:in-review');
-    if (before.lgtm && !after.lgtm && before.status === after.status && !rerequested) {
-      add('lgtm_withdrawn', [after.author], '审查认可已撤回', { kind: 'no-lgtm' });
-    }
-    // The author asking for review again (normally after pushing a new revision) clears the lgtm.
-    if (before.lgtm && !after.lgtm && rerequested) {
-      add('lgtm_invalidated_by_revision', reviewers(after), '作者重新请求审查，旧审查认可已失效', { kind: 'no-lgtm' });
-    }
+  // A review nobody is left to do goes back to the author to name another reviewer.
+  if (reviewing && reviewers(before).length && !reviewers(after).length) {
+    add('last_reviewer_removed', [after.author], '已没有 reviewer，请重新指定 reviewer', { kind: 'unreviewed' });
   }
   if (after.parent !== null && before.preflight && !after.preflight) {
     add('preflight_promoted', [after.author], 'parent 的依赖都已关闭，preflight 已转为 run', { kind: 'promoted' });
@@ -155,13 +141,11 @@ export function stillValid(c: Candidate, s: Snapshot): boolean {
     case 'status-reviewer': return c.guard.value === s.status
       && (!c.guard.handoffId || c.guard.handoffId === s.handoffId)
       && (!c.guard.revision || c.guard.revision === revisions(s))
-      && (c.guard.kind !== 'status-reviewer' || s.assignees.map(u=>u.toLowerCase()).includes(c.recipient));
+      && (c.guard.kind !== 'status-reviewer' || reviewers(s).map(u=>u.toLowerCase()).includes(c.recipient));
     case 'assigned': return s.assignees.map(u => u.toLowerCase()).includes(c.recipient);
     case 'reviewer': return s.status === 'in-review' && s.assignees.map(u => u.toLowerCase()).includes(c.recipient);
     case 'removed': return !s.assignees.map(u => u.toLowerCase()).includes(c.guard.value!);
     case 'unreviewed': return s.status === 'in-review' && !reviewers(s).length;
-    case 'lgtm': return s.status === 'in-review' && s.lgtm && revisions(s) === c.guard.value;
-    case 'no-lgtm': return s.status === 'in-review' && !s.lgtm;
     case 'revision': return s.status === 'in-review' && revisions(s) === c.guard.value;
     case 'ready': return s.status === 'none' && !s.blockers.length;
     case 'blocked': return s.blockers.length > 0 && active(s).some(r => r.author.toLowerCase() === c.recipient);

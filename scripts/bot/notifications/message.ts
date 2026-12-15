@@ -3,22 +3,17 @@ import type { Candidate, Snapshot } from './rules.ts';
 interface Notice { heading: string; change: string; action: string }
 const notices: Record<string, Notice> = {
   'needs-author': { heading: '需要你跟进', change: '事项已交回你处理。', action: '查看最新交接要求，继续处理并在事项中回复结果。' },
-  'needs-owner': { heading: '需要你决策', change: '事项正在等待你的意见或决定。', action: '查看待决问题，在事项中回复结论；需要作者继续处理时，将事项交回作者。' },
-  'in-review': { heading: '请审查交付', change: '有一份交付正在等待你审查。', action: '查看交付及关联 PR，在 GitHub 留下审查意见；是否合并由负责人决定。' },
-  owner_request_updated: { heading: '需要你决策', change: '事项发起了新一轮决策请求。', action: '查看最新请求并回复结论。' },
+  'in-review': { heading: '请审查交付', change: '有一份交付正在等待你审查。', action: '查看交付及关联 PR，在 GitHub 留下审查意见，再交回作者。' },
   author_request_updated: { heading: '需要你跟进', change: '事项再次交回你处理，有新的交接请求。', action: '查看本次交接要求，继续处理并回复结果。' },
   review_requested_for_new_revision: { heading: '请审查新版本', change: '交付已有新版本，并重新请求审查。', action: '按当前版本审查交付，不沿用旧版本的审查结论。' },
   review_requested_again_same_revision: { heading: '请重新审查', change: '事项明确发起了新一轮审查请求。', action: '查看最新请求及当前交付，在 GitHub 回复审查意见。' },
   participant_assigned: { heading: '邀请你参与', change: '你已被指派参与此事项。', action: '查看事项目标、当前进展及依赖，确认你负责的工作。' },
-  reviewer_assigned_during_review: { heading: '请审查交付', change: '你已被指定为此执行任务的审查人。', action: '查看交付及关联 PR，在 GitHub 回复审查意见。' },
+  reviewer_assigned_during_review: { heading: '请审查交付', change: '你已被指定为此事项的审查人。', action: '查看交付及关联 PR，在 GitHub 回复审查意见。' },
   participant_left: { heading: '请调整协作安排', change: '一位协作者退出了此事项。', action: '检查尚未完成的工作，确认是否需要重新安排人员。' },
-  reviewer_left_during_review: { heading: '请调整审查安排', change: '一位审查人退出了本轮审查。', action: '确认是否需要安排其他审查人；负责人仍可审查。' },
+  reviewer_left_during_review: { heading: '请调整审查安排', change: '一位审查人退出了本轮审查。', action: '确认是否需要安排其他审查人。' },
   participant_removed: { heading: '协作指派已撤回', change: '你在此事项中的协作指派已被移除。', action: '查看调整说明，确认是否需要交接尚未完成的工作。' },
-  reviewer_removed_during_review: { heading: '审查指派已撤回', change: '你在此执行任务中的审查指派已被移除。', action: '查看调整说明，确认本轮审查安排。' },
-  last_reviewer_removed: { heading: '请审查交付', change: '执行任务已没有审查人，交付改由你审查。', action: '查看交付及关联 PR，决定是否合并。' },
-  lgtm_added: { heading: '交付已获认可，待你决定合并', change: '审查人认可了这份交付。', action: '核对审过的版本，决定是否合并。' },
-  lgtm_withdrawn: { heading: '审查认可已撤回', change: '你的交付此前获得的审查认可已被撤回。', action: '查看撤回原因和审查意见，按需修改后重新请求审查。' },
-  lgtm_invalidated_by_revision: { heading: '请重新审查', change: '作者重新请求审查，你此前的认可已失效。', action: '按当前版本重新审查，在 GitHub 回复审查意见。' },
+  reviewer_removed_during_review: { heading: '审查指派已撤回', change: '你在此事项中的审查指派已被移除。', action: '查看调整说明，确认本轮审查安排。' },
+  last_reviewer_removed: { heading: '请重新指定 reviewer', change: '事项仍在等待审查，但已没有审查人。', action: '指定新的审查人，或撤回审查请求。' },
   preflight_promoted: { heading: '决策已定，请核对交付', change: '所属事项的依赖都已关闭，执行任务由 preflight 转为正式执行。', action: '对照依赖的结论核对 PR：需要修改就改完后重新请求审查。' },
   last_blocker_closed: { heading: '可以继续推进', change: '最后一个未完成的依赖已关闭。', action: '查看依赖的总结，确认并恢复你负责的工作。' },
   last_blocker_removed: { heading: '可以继续推进', change: '最后一个未完成的依赖关系已解除。', action: '检查调整后的执行前提，确认并恢复你负责的工作。' },
@@ -37,10 +32,10 @@ const line = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim();
 // "#97 的" rather than "#97的": a space between an issue number and the Chinese after it.
 const spaced = (text: string) => text.replace(/(#\d+)(?=[\u4e00-\u9fff])/g, '$1 ');
 const statusNames: Record<string, string> = {
-  none: '进行中', 'needs-author': '等待作者跟进', 'needs-owner': '等待负责人决策', 'in-review': '等待审查',
+  none: '进行中', 'needs-author': '等待作者跟进', 'in-review': '等待审查',
 };
 const request = (status: string, actor: string) => status === 'in-review' ? `${actor}需要你 review 当前交付。`
-  : status === 'needs-owner' ? `${actor}需要你给出意见或决策。` : `${actor}需要你继续处理此事项。`;
+  : `${actor}需要你继续处理此事项。`;
 function notice(c: Candidate): Notice {
   const actor = `@${line(c.actor)} `;
   if (c.key.startsWith('statusTransitions.')) {
@@ -60,7 +55,6 @@ function notice(c: Candidate): Notice {
   const closedRuns = numbers(c.context?.runsClosed), reopenedRuns = numbers(c.context?.runsReopened);
   const parent = c.context?.parent ? `所属事项 #${c.context.parent}` : '所属事项';
   const changes: Record<string, string> = {
-    owner_request_updated: `状态仍为「等待负责人决策」；${actor}发起了新一轮请求，需要你再次给出意见或决策。`,
     author_request_updated: `状态仍为「等待作者跟进」；${actor}再次交回事项，需要你处理本次的新要求。`,
     review_requested_for_new_revision: `状态仍为「等待审查」，本轮交付版本已有变化；${actor}重新请求你 review。`,
     review_requested_again_same_revision: `状态仍为「等待审查」；${actor}明确发起新一轮请求，需要你重新 review 当前交付。`,
@@ -69,11 +63,8 @@ function notice(c: Candidate): Notice {
     participant_left: `${actor}退出了此事项的协作。`,
     reviewer_left_during_review: `${actor}退出了本轮审查。`,
     participant_removed: `${actor}撤回了你在此事项中的协作指派。`,
-    reviewer_removed_during_review: `${actor}撤回了你在此执行任务中的审查指派。`,
-    last_reviewer_removed: `${actor}移除了最后一位审查人，执行任务已没有审查人，交付改由你审查。`,
-    lgtm_added: `${actor}审过这份交付并打了审查认可（lgtm），等你决定是否合并。`,
-    lgtm_withdrawn: `${actor}撤回了对你交付的审查认可。`,
-    lgtm_invalidated_by_revision: `${actor}重新请求审查，你此前给出的认可已失效，需要你重新 review 当前版本。`,
+    reviewer_removed_during_review: `${actor}撤回了你在此事项中的审查指派。`,
+    last_reviewer_removed: `状态仍为「等待审查」，但最后一位审查人已退出或被移除，目前没有人审查。`,
     preflight_promoted: `${parent}的依赖都已关闭，此执行任务已由 preflight 转为正式执行。`,
     last_blocker_closed: `最后一个未完成的依赖${removed ? ` ${removed}` : ''}已关闭，当前已无未完成依赖。`,
     last_blocker_removed: `最后的未完成依赖关系${removed ? ` ${removed}` : ''}已移除，当前已无未完成依赖。`,
@@ -97,20 +88,15 @@ const comment = (n: number, cmd: string) => `在 #${n} 评论 \`${cmd}\` `;
 function nextStep(c: Candidate, n: number): string | undefined {
   const target = c.key.startsWith('statusTransitions.') ? c.key.split('->')[1]
     : c.key.startsWith('initialStatus.') ? c.key.slice('initialStatus.'.length)
-    : c.key === 'owner_request_updated' ? 'needs-owner' : c.key === 'author_request_updated' ? 'needs-author'
-    : c.key.startsWith('review_requested_') || ['reviewer_assigned_during_review', 'lgtm_invalidated_by_revision', 'last_reviewer_removed'].includes(c.key) ? 'in-review'
+    : c.key === 'author_request_updated' ? 'needs-author'
+    : c.key.startsWith('review_requested_') || c.key === 'reviewer_assigned_during_review' ? 'in-review'
     : undefined;
-  const reviewer = c.guard.kind === 'status-reviewer' || c.key === 'reviewer_assigned_during_review' || c.key === 'lgtm_invalidated_by_revision';
   if (target === 'needs-author') {
-    return `看 #${n} 里最新的交接评论，按要求修改或回复；处理完${comment(n, '/label status:in-review')}请人复审，需要 owner 再定就${comment(n, '/label status:needs-owner')}。`;
-  }
-  if (target === 'needs-owner') return `看 #${n} 的待决问题和选项，在 #${n} 写下结论，再${comment(n, '/label status:needs-author')}交回作者。`;
-  if (target === 'in-review' && reviewer) {
-    return `${c.key === 'lgtm_invalidated_by_revision' ? '按 PR 当前的 head 重新审' : `审 #${n} 关联的 PR`}：在 PR 上 Approve 或 Request changes，`
-      + `再${comment(n, '/label review:lgtm')}并写明审过的 commit SHA，或${comment(n, '/label status:needs-author')}并写明问题。`;
+    return `看 #${n} 里 reviewer 最新的回复：已通过就收尾（合并 PR 或写下结论），要求修改就改完${comment(n, '/label status:in-review')}请 reviewer 复审。`;
   }
   if (target === 'in-review') {
-    return `审 #${n} 关联的 PR，决定是否合并：合并只合 PR、不关 issue，合并后${comment(n, '/label status:needs-author')}让作者收尾；需要修改也这样交回，并写明要求。`;
+    return `审 #${n} 的交付：有 PR 就在 PR 上 Approve 或 Request changes，决策或方案就在 #${n} 回复意见；`
+      + `再${comment(n, '/label status:needs-author')}交回作者，并写明结论或要求。`;
   }
   switch (c.key) {
     case 'participant_assigned':
@@ -119,11 +105,8 @@ function nextStep(c: Candidate, n: number): string | undefined {
       return `确认剩下的工作谁来接；需要别人帮忙就${comment(n, '/assign @<login>')}。`;
     case 'participant_removed': case 'reviewer_removed_during_review':
       return `停下这部分工作；有还没交接的进展，在 #${n} 评论说明。`;
-    case 'lgtm_added':
-      return `看 #${n} 里 lgtm 评论写明的 commit SHA，确认 PR 的 head 仍是它，再决定是否合并：合并只合 PR、不关 issue，`
-        + `合并后${comment(n, '/label status:needs-author')}让作者收尾；需要修改也这样交回，并写明要求。`;
-    case 'lgtm_withdrawn':
-      return `看 PR 上的 review 意见，修改后${comment(n, '/label status:in-review')}请人复审。`;
+    case 'last_reviewer_removed':
+      return `${comment(n, '/assign @<login>')}重新指定 reviewer（作者以外的人）；不再送审就${comment(n, '/unlabel status:in-review')}。`;
     case 'preflight_promoted':
       return `读依赖 issue 的总结，对照结论核对本运行的 PR：需要改就改完 push，再${comment(n, '/label status:in-review')}请人复审；不用改就在 #${n} 评论说明。`;
     case 'last_blocker_closed': case 'last_blocker_removed': case 'execution_resumed_after_handoff':
@@ -145,17 +128,13 @@ function nextStep(c: Candidate, n: number): string | undefined {
 export function formatMessage(snapshot: Snapshot, candidates: Candidate[]): string {
   // An assignment merged with a review request should ask for review only.
   const hasReview = candidates.some(c => c.guard.value === 'in-review' || c.key === 'reviewer_assigned_during_review'
-    || c.key.startsWith('review_requested_') || c.key === 'lgtm_invalidated_by_revision');
-  // A request that cleared the reviewer's own lgtm says so more precisely than the plain request.
-  const invalidated = candidates.some(c => c.key === 'lgtm_invalidated_by_revision');
-  const selected = candidates.filter(c => !(hasReview && c.key === 'participant_assigned')
-    && !(invalidated && (c.key.startsWith('review_requested_') || c.key === 'statusTransitions.in-review->in-review')));
+    || c.key.startsWith('review_requested_'));
+  const selected = candidates.filter(c => !(hasReview && c.key === 'participant_assigned'));
   const details = selected.map(notice);
   const unique = (values: string[]) => [...new Set(values)];
   const headings = unique(details.map(n => n.heading));
   const status = !snapshot.open ? '已关闭' : snapshot.parent !== null && !snapshot.parentOpen ? '所属事项已关闭，待收尾'
-    : snapshot.status === 'needs-author' ? '等待作者跟进' : snapshot.status === 'needs-owner' ? '等待负责人决策'
-    : snapshot.status === 'in-review' ? '等待审查' : snapshot.blockers.length ? '等待依赖' : '进行中';
+    : snapshot.status === 'needs-author' ? '等待作者跟进' : snapshot.status === 'in-review' ? '等待审查' : snapshot.blockers.length ? '等待依赖' : '进行中';
   const urls = unique(selected.map(c => c.url).filter(url => url !== snapshot.url));
   return [
     `【${headings.length === 1 ? headings[0] : '需要你处理'}】Circus`,

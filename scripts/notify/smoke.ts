@@ -27,7 +27,7 @@ async function main() {
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error('issue 必须是正整数');
   const f = fixture({ number, user:{login:values.recipient}, title:'本地链路验证（模拟交接）：状态变更 → 飞书私聊' });
   const event = { name:'issue_comment', payload:{action:'created', issue:structuredClone(f.issue),
-    sender:{login:'owner',type:'User'}, comment:{id:'local-smoke-handoff-v1',body:'/label status:needs-author',created_at:'2026-10-14T00:00:00Z'} } };
+    sender:{login:'writer',type:'User'}, comment:{id:'local-smoke-handoff-v1',body:'/label status:needs-author',created_at:'2026-10-14T00:00:00Z'} } };
   const store = fileStore(resolve(values['state-file'] ?? '.tmp/notification-smoke-state.json'));
   try {
     observeHandle(event,f.gh,'ora-space/circus',store,config);
@@ -45,7 +45,7 @@ async function main() {
       const cfg=structuredClone(config);
       if(mode==='disabled')cfg.statusTransitions['none->needs-author']=false;
       observeHandle({...event,payload:{...event.payload,issue:structuredClone(other.issue),
-        sender:{login:mode==='self'?values.recipient:'owner',type:'User'}}},other.gh,'ora-space/circus',local,cfg);
+        sender:{login:mode==='self'?values.recipient:'writer',type:'User'}}},other.gh,'ora-space/circus',local,cfg);
       assert.equal(local.state.records.length,0,`${mode} 应静默`);
     }
     console.log(`本地链路通过：本次真实发送 ${first.sent} 条；重放、自通知与关闭开关均静默。GitHub 状态为模拟，未修改真实 issue。`);

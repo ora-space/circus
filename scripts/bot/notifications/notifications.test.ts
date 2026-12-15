@@ -8,6 +8,7 @@ import { candidates, stillValid, type Snapshot, type Cause } from './rules.ts';
 import { emptyState, enqueue, flush, fileStore, type StateStore } from './store.ts';
 import { feishuApp, parseRecipients } from './feishu.ts';
 import { observeHandle, snapshot } from './observe.ts';
+import { formatMessage } from './message.ts';
 
 import { config, state, fixture } from './testing.ts';
 const cause = (fields: Partial<Cause> = {}): Cause => ({ id:'comment:1', actor:'bob', kind:'command', ...fields });
@@ -20,22 +21,28 @@ test('strict config: independent switches, omitted off, forbidden diagonals, unk
   assert.throws(()=>parseConfig({...c,enabled:'yes'}));
   assert.throws(()=>parseConfig({...c,statusTransitions:{'in-review->in-review':true}}));
   assert.throws(()=>parseConfig({...c,statusTransitions:{'in-review->none':true}}));
+  // No owner role: neither an owner recipient list nor the old status is accepted.
+  assert.throws(()=>parseConfig({...c,ownerRecipients:[]}),/未知字段/);
+  assert.throws(()=>parseConfig({...c,statusTransitions:{'none->needs-owner':true}}));
+  assert.throws(()=>parseConfig({...c,events:{owner_request_updated:true}}));
+  assert.throws(()=>parseConfig({...c,events:{lgtm_added:true}}));
 });
-test('all 16 transitions obey independent flags and exact routing',()=>{
+test('all 9 transitions obey independent flags and exact routing',()=>{
   for (const a of STATUSES) for (const b of STATUSES) {
-    const c=config(); const actual=candidates(state({status:a}),state({status:b}),cause(),c);
+    const c=config(),s=(status:typeof a)=>state({status,assignees:['carol']});
+    const actual=candidates(s(a),s(b),cause(),c);
     assert.equal(actual.length,a===b || b==='none' ? 0 : 1,`${a}->${b}`);
-    if (actual.length) assert.equal(actual[0].recipient,b==='needs-author'?'alice':'owner');
+    if (actual.length) assert.equal(actual[0].recipient,b==='needs-author'?'alice':'carol');
     c.statusTransitions[`${a}->${b}`]=false;
-    if (a!==b) assert.equal(candidates(state({status:a}),state({status:b}),cause({requests:[`status:${b}`]}),c).length,0);
+    if (a!==b) assert.equal(candidates(s(a),s(b),cause({requests:[`status:${b}`]}),c).length,0);
   }
 });
 test('creation uses only initial switches; author and actor never notified',()=>{
   const c=config();
-  const s=state({status:'needs-owner'});
-  c.statusTransitions['none->needs-owner']=false;
+  const s=state({status:'in-review',assignees:['carol']});
+  c.statusTransitions['none->in-review']=false;
   assert.equal(candidates(undefined,s,cause({kind:'opened',issue:1}),c).length,1);
-  c.initialStatus['needs-owner']=false;
+  c.initialStatus['in-review']=false;
   assert.equal(candidates(undefined,s,cause({kind:'opened'}),c).length,0);
   assert.equal(candidates(state(),state({status:'needs-author'}),cause({actor:'ALICE'}),config()).length,0);
 });
@@ -43,15 +50,30 @@ test('review pre-registration silent; assigned during R only new reviewer; no se
   const run=state({parent:10});
   assert.equal(candidates(run,{...run,assignees:['carol']},cause(),config()).length,0);
   const next={...run,status:'in-review' as const,assignees:['carol','alice']};
-  // A run with reviewers goes to them, not the owner; one without goes to the owner.
+  // A review goes to the reviewers only; with none (the bot refuses that state) nobody is told.
   assert.deepEqual(candidates(run,next,cause(),config()).map(x=>x.recipient),['carol']);
-  assert.deepEqual(candidates(run,{...next,assignees:['alice']},cause(),config()).map(x=>x.recipient),['owner']);
+  assert.deepEqual(candidates(run,{...next,assignees:['alice']},cause(),config()),[]);
   const added=candidates({...next,assignees:['carol']},{...next,assignees:['carol','dave']},cause(),config());
   assert.deepEqual(added.map(x=>x.recipient),['dave']);
   assert.equal(stillValid(added[0],{...next,assignees:[]}),false);
 });
+test('review on any issue reaches its non-author assignees, not only on runs',()=>{
+  for (const type of [null,10]) {
+    const before=state({parent:type,assignees:['carol','ALICE']}),after={...before,status:'in-review' as const};
+    assert.deepEqual(candidates(before,after,cause(),config()).map(x=>[x.key,x.recipient]),[['statusTransitions.none->in-review','carol']]);
+    // Adding a reviewer to an issue already in review asks them to review, not to join the work.
+    assert.deepEqual(candidates(after,{...after,assignees:['carol','dave']},cause(),config()).map(x=>[x.key,x.recipient]),
+      [['reviewer_assigned_during_review','dave']]);
+    const removed=candidates(after,{...after,assignees:['alice']},cause({actor:'writer'}),config());
+    assert.deepEqual(removed.map(x=>[x.key,x.recipient]),[['reviewer_removed_during_review','carol'],['last_reviewer_removed','alice']]);
+  }
+  // Assigning and asking for review in one comment ends up as one review request.
+  const asked=candidates(state(),state({status:'in-review',assignees:['carol']}),cause(),config());
+  assert.match(formatMessage(state({status:'in-review',assignees:['carol']}),asked),/^【请审查交付】/);
+  assert.doesNotMatch(formatMessage(state({status:'in-review',assignees:['carol']}),asked),/邀请你参与/);
+});
 test('same status explicit requests differ from replay and denied/no request',()=>{
-  const s=state({status:'in-review'});
+  const s=state({status:'in-review',assignees:['carol']});
   assert.equal(candidates(s,s,cause(),config()).length,0);
   assert.equal(candidates(s,s,cause({requests:['status:in-review']}),config())[0].key,'review_requested_again_same_revision');
   const pr={key:'ora-space/cloud#1',sha:'a1234567',state:'open' as const,url:'https://github.com/ora-space/cloud/pull/1'};
@@ -61,9 +83,9 @@ test('assignment exits and removals are actionable and actor excluded',()=>{
   const s=state({assignees:['bob']});
   const left=candidates(s,state(),cause(),config());
   assert.equal(left[0].key,'participant_left');assert.equal(left[0].recipient,'alice');
-  const removed=candidates(s,state(),cause({actor:'owner'}),config());
+  const removed=candidates(s,state(),cause({actor:'writer'}),config());
   assert.equal(removed[0].recipient,'bob');
-  assert.equal(candidates({...s,status:'needs-owner'},state({status:'needs-owner'}),cause(),config()).length,0);
+  assert.equal(candidates({...s,status:'needs-author'},state({status:'needs-author'}),cause(),config()).length,0);
 });
 test('last dependency causes exclusive reasons; middle completion silent, handoff deferred',()=>{
   const s=state({blockers:[2,3],runs:[{number:4,author:'worker',open:true}]});
@@ -71,10 +93,10 @@ test('last dependency causes exclusive reasons; middle completion silent, handof
   const next={...s,blockers:[]};
   assert.equal(candidates(s,next,cause({kind:'closed'}),config())[0].key,'last_blocker_closed');
   assert.equal(candidates(s,next,cause(),config())[0].key,'last_blocker_removed');
-  assert.equal(candidates({...s,status:'needs-owner'},{...next,status:'needs-owner'},cause(),config()).length,0);
+  assert.equal(candidates({...s,status:'needs-author'},{...next,status:'needs-author'},cause(),config()).length,0);
   const store=memory();
-  enqueue(store,[{...s,status:'needs-owner'}],[{...next,status:'needs-owner'}],cause(),config());
-  enqueue(store,[{...next,status:'needs-owner'}],[next],cause({id:'next'}),config());
+  enqueue(store,[{...s,status:'needs-author'}],[{...next,status:'needs-author'}],cause({actor:'alice'}),config());
+  enqueue(store,[{...next,status:'needs-author'}],[next],cause({id:'next'}),config());
   assert.equal(store.state.records[0].candidates[0].key,'execution_resumed_after_handoff');
 });
 test('blocker reopen prompts active workers; last run close prompts parent, close parent prompts run author',()=>{
@@ -84,25 +106,22 @@ test('blocker reopen prompts active workers; last run close prompts parent, clos
   const run=state({parent:10,author:'worker',status:'in-review'});
   assert.deepEqual(candidates(run,{...run,parentOpen:false},cause({kind:'closed'}),config()).map(c=>c.key),['parent_closed_with_open_runs']);
 });
-test('the owner hears of a reviewed run once the last reviewer goes, and a queued review request follows',async()=>{
+test('the author hears once the last reviewer goes, and a queued review request follows',async()=>{
   const c=config(),store=memory(),before=state({parent:10,status:'in-review',assignees:['carol']});
   const after={...before,assignees:[]};
   assert.deepEqual(candidates(before,after,cause({actor:'carol'}),c).map(x=>[x.key,x.recipient]),
-    [['reviewer_left_during_review','alice'],['last_reviewer_removed','owner']]);
+    [['reviewer_left_during_review','alice'],['last_reviewer_removed','alice']]);
   assert.equal(candidates(before,{...after,assignees:['dave']},cause(),c).some(x=>x.key==='last_reviewer_removed'),false);
-  // A request queued for the reviewer goes to nobody once they leave; one for the owner would wait for that.
+  // The author removing the last reviewer is not told about it.
+  assert.deepEqual(candidates(before,after,cause({actor:'alice'}),c).map(x=>[x.key,x.recipient]),[['reviewer_removed_during_review','carol']]);
+  // A request queued for the reviewer goes to nobody once they leave.
   enqueue(store,[state({parent:10})],[before],cause(),c);
   const sent:string[]=[];
   await flush(store,c,{identity:async(u:string)=>u,send:async(to:string)=>{sent.push(to);}},()=>after,()=>{});
   assert.deepEqual(sent,[]);
 });
-test('lgtm cleanup on a new request is not withdrawal; PR state itself never sends',()=>{
-  const s=state({parent:10,status:'in-review',lgtm:true,assignees:['carol']});
-  const next={...s,lgtm:false};
-  assert.deepEqual(candidates(s,next,cause(),config()).map(c=>[c.key,c.recipient]),[['lgtm_withdrawn','alice']]);
-  // The author asking again clears the lgtm: reviewers are told it no longer holds, not that it was withdrawn.
-  assert.deepEqual(candidates(s,next,cause({actor:'alice',requests:['status:in-review']}),config()).map(c=>[c.key,c.recipient]),
-    [['review_requested_again_same_revision','carol'],['lgtm_invalidated_by_revision','carol']]);
+test('PR state itself never sends',()=>{
+  const s=state({parent:10,status:'in-review',assignees:['carol']});
   const a={key:'ora-space/cloud#1',sha:'abc123',state:'open' as const,url:'https://github.com/ora-space/cloud/pull/1'};
   const b={...a,key:'ora-space/cloud#2'};
   const merged=candidates({...s,prs:[a,b]},{...s,prs:[{...a,state:'merged'},b]},cause({kind:'pr'}),config());
@@ -123,10 +142,10 @@ test('persisted queue: failures retry without business, replay dedup, stale requ
   assert.equal((await flush(store,c,sender,()=>after,()=>{})).obsolete,1);assert.equal(attempts,2);
 });
 test('config changed to off drops pending; identity duplicates and actor aliases do not receive twice',async()=>{
-  const c=config();const store=memory();const after=state({parent:10,status:'in-review',assignees:['carol']});
+  const c=config();const store=memory();const after=state({parent:10,status:'in-review',assignees:['carol','dave']});
   enqueue(store,[state({parent:10})],[after],cause(),c);
   let sends=0;
-  const sender={identity:async(u:string)=>u==='bob'?'actor':u==='owner'||u==='carol'?'same':u,send:async()=>{sends++;}};
+  const sender={identity:async(u:string)=>u==='bob'?'actor':u==='dave'||u==='carol'?'same':u,send:async()=>{sends++;}};
   await flush(store,c,sender,()=>after,()=>{});assert.equal(sends,1);
   const other=memory();enqueue(other,[state()],[state({status:'needs-author'})],cause(),c);
   await flush(other,c,{identity:async()=> 'same',send:async()=>{sends++;}},()=>state({status:'needs-author'}),()=>{});
@@ -135,7 +154,7 @@ test('config changed to off drops pending; identity duplicates and actor aliases
   c.statusTransitions['none->needs-author']=false;
   await flush(off,c,sender,()=>state({status:'needs-author'}),()=>{});assert.equal(sends,1);
 });
-test('local store survives restart and prevents simultaneous owners',()=>{
+test('local store survives restart and prevents simultaneous writers',()=>{
   const dir=mkdtempSync(join(tmpdir(),'circus-notify-')); const path=join(dir,'state.json');
   try {const a=fileStore(path);enqueue(a,[state()],[state({status:'needs-author'})],cause(),config());
     assert.throws(()=>fileStore(path),/占用/);a.close();const b=fileStore(path);assert.equal(b.state.records.length,1);b.close();
@@ -158,10 +177,10 @@ test('Feishu resolves mobile once, reuses token, sends stable UUID and does not 
 });
 
 // Minimal mutable GitHub port: exercises the real handler instead of bypassing permissions / commands.
-const event=(f:ReturnType<typeof fixture>,body:string,actor='owner',id=42)=>({name:'issue_comment',payload:{action:'created',issue:structuredClone(f.issue),sender:{login:actor,type:'User'},comment:{id,body,created_at:'2026-10-14T00:00:00Z'}}});
+const event=(f:ReturnType<typeof fixture>,body:string,actor='writer',id=42)=>({name:'issue_comment',payload:{action:'created',issue:structuredClone(f.issue),sender:{login:actor,type:'User'},comment:{id,body,created_at:'2026-10-14T00:00:00Z'}}});
 test('real handler observation: final labels only; denied command and assign+unassign silent; board failure preserves notification',()=>{
   const f=fixture();const store=memory();const c=config();
-  observeHandle(event(f,'/label status:needs-owner\n/label status:in-review\n/label status:needs-author'),f.gh,'ora-space/circus',store,c);
+  observeHandle(event(f,'/label status:in-review\n/label status:needs-author'),f.gh,'ora-space/circus',store,c);
   assert.deepEqual(store.state.records[0].candidates.map(x=>x.key),['statusTransitions.none->needs-author']);
   const denied=fixture();const silent=memory();observeHandle(event(denied,'/label status:needs-author','outsider'),denied.gh,'ora-space/circus',silent,c);
   assert.equal(silent.state.records.length,0);
@@ -171,9 +190,10 @@ test('real handler observation: final labels only; denied command and assign+una
   assert.equal(kept.state.records.length,1);
 });
 test('creation and illegal close never send false handoffs; direct run dependencies covered',()=>{
-  const f=fixture({body:'status:needs-owner'});const s=memory();
+  // A status in the body is not applied (review needs a reviewer first), so opening sends nothing.
+  const f=fixture({body:'status:in-review'});const s=memory();
   observeHandle({name:'issues',payload:{action:'opened',issue:structuredClone(f.issue),sender:{login:'alice',type:'User'}}},f.gh,'ora-space/circus',s,config());
-  assert.equal(s.state.records[0].candidates[0].key,'initialStatus.needs-owner');
+  assert.equal(s.state.records.length,0);
   f.issue.state='closed';f.issue.body='no summary';const bad=memory();
   observeHandle({name:'issues',payload:{action:'closed',issue:structuredClone(f.issue),sender:{login:'alice',type:'User'}}},f.gh,'ora-space/circus',bad,config());
   assert.equal(bad.state.records.length,0);assert.equal(f.issue.state,'open');
@@ -197,8 +217,8 @@ test('partial mutation failure keeps already successful assignment for notificat
 test('stored review version distinguishes a new head discovered before a same-status command',()=>{
   const c=config();const store=memory();
   const pr={key:'ora-space/cloud#1',sha:'abc123',state:'open' as const,url:'https://github.com/ora-space/cloud/pull/1'};
-  const old=state({status:'in-review',prs:[pr]});store.state.snapshots[1]=old;
-  const current=state({status:'in-review',prs:[{...pr,sha:'def123'}]});
+  const old=state({status:'in-review',assignees:['carol'],prs:[pr]});store.state.snapshots[1]=old;
+  const current=state({status:'in-review',assignees:['carol'],prs:[{...pr,sha:'def123'}]});
   enqueue(store,[current],[current],cause({requests:['status:in-review']}),c);
   assert.equal(store.state.records[0].candidates[0].key,'review_requested_for_new_revision');
 });
@@ -217,14 +237,14 @@ test('supported concrete events can be independently disabled; retired PR state 
 test('new author request supersedes old pending request, including failed send and disabled new notification',async()=>{
   for(const disable of [false,true]) {
     const f=fixture(); const s=memory();const c=config();let sent=0;
-    observeHandle(event(f,'/label status:needs-author','owner',100),f.gh,'ora-space/circus',s,c);
+    observeHandle(event(f,'/label status:needs-author','writer',100),f.gh,'ora-space/circus',s,c);
     await flush(s,c,{identity:async(u)=>u,send:async()=>{throw new Error('offline');}},()=>snapshot(f.gh,'ora-space/circus',1),()=>{});
     if(disable)c.events.author_request_updated=false;
-    observeHandle(event(f,'/label status:needs-author','owner',101),f.gh,'ora-space/circus',s,c);
+    observeHandle(event(f,'/label status:needs-author','writer',101),f.gh,'ora-space/circus',s,c);
     const result=await flush(s,c,{identity:async(u)=>u,send:async()=>{sent++;}},()=>snapshot(f.gh,'ora-space/circus',1),()=>{});
     assert.equal(sent,disable?0:1);assert.equal(result.obsolete,1);
     assert.equal(s.state.records[0].state,'obsolete');
-    observeHandle(event(f,'/label status:needs-author','owner',101),f.gh,'ora-space/circus',s,c);
+    observeHandle(event(f,'/label status:needs-author','writer',101),f.gh,'ora-space/circus',s,c);
     assert.equal((await flush(s,c,{identity:async(u)=>u,send:async()=>{sent++;}},()=>snapshot(f.gh,'ora-space/circus',1),()=>{})).sent,0);
   }
 });
@@ -249,7 +269,7 @@ test('author handoff survives unavailable PR metadata; existing review retry wai
   const f=fixture({labels:[{name:'status:in-review'}]});const s=memory(),c=config();
   observeHandle(event(f,'/label status:needs-author'),f.gh,'ora-space/circus',s,c,undefined,()=>{throw new Error('no access');});
   assert.equal(s.state.records.length,1);
-  const review=memory(),r=state({status:'in-review'});enqueue(review,[state()],[r],cause(),c);
+  const review=memory(),r=state({status:'in-review',assignees:['carol']});enqueue(review,[state()],[r],cause(),c);
   const result=await flush(review,c,{identity:async(u)=>u,send:async()=>{throw new Error('must not send');}},()=>({...r,prsKnown:false}),()=>{});
   assert.equal(result.failed,1);assert.equal(review.state.records[0].state,'pending');
 });
@@ -267,12 +287,12 @@ test('version-1 state migration keeps sent history and only retries latest pendi
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
-test('a changed owner routing list and disabled switch are rechecked before send even when PR lookup is unavailable',async()=>{
-  const c=config(),s=memory(),o=state({status:'needs-owner'});
-  enqueue(s,[state()],[o],cause(),c);c.ownerRecipients=[];
-  const result=await flush(s,c,{identity:async(u)=>u,send:async()=>{throw new Error('must not send');}},()=>o,()=>{});
+test('a removed reviewer and disabled switch are rechecked before send even when PR lookup is unavailable',async()=>{
+  const c=config(),s=memory(),o=state({status:'in-review',assignees:['carol']});
+  enqueue(s,[state({assignees:['carol']})],[o],cause(),c);
+  const result=await flush(s,c,{identity:async(u)=>u,send:async()=>{throw new Error('must not send');}},()=>({...o,assignees:[],prsKnown:false}),()=>{});
   assert.equal(result.obsolete,1);assert.equal(result.failed,0);
-  const r=memory(),cfg=config(),review=state({status:'in-review'});enqueue(r,[state()],[review],cause(),cfg);
+  const r=memory(),cfg=config(),review=state({status:'in-review',assignees:['carol']});enqueue(r,[state({assignees:['carol']})],[review],cause(),cfg);
   cfg.statusTransitions['none->in-review']=false;
   const off=await flush(r,cfg,{identity:async(u)=>u,send:async()=>{throw new Error('must not send');}},()=>({...review,prsKnown:false}),()=>{});
   assert.equal(off.obsolete,1);assert.equal(off.failed,0);
@@ -280,18 +300,18 @@ test('a changed owner routing list and disabled switch are rechecked before send
 test('review classification retains last requested head across ordinary polling snapshots',()=>{
   const c=config(),s=memory();
   const pr={key:'ora-space/cloud#1',sha:'old123',state:'open' as const,url:'https://github.com/ora-space/cloud/pull/1'};
-  const old=state({status:'in-review',prs:[pr]});enqueue(s,[state()],[old],cause({id:'initial'}),c);
+  const old=state({status:'in-review',assignees:['carol'],prs:[pr]});enqueue(s,[state()],[old],cause({id:'initial'}),c);
   const current={...old,prs:[{...pr,sha:'new123'}]};enqueue(s,[old],[current],cause({id:'poll'}),c);
   enqueue(s,[current],[current],cause({id:'request',requests:['status:in-review']}),c);
   assert.equal(s.state.records.at(-1)!.candidates[0].key,'review_requested_for_new_revision');
 });
 
 test('all required author handoffs use actual handler and their own switch, including an explicit same-state request',async()=>{
-  for(const previous of ['none','needs-owner','in-review','needs-author'] as const)for(const enabled of [false,true]) {
+  for(const previous of STATUSES)for(const enabled of [false,true]) {
     const c=config(),s=memory(),f=fixture({labels:previous==='none'?[]:[{name:`status:${previous}`}]});
     const key=previous==='needs-author'?'author_request_updated':`${previous}->needs-author`;
     if(previous==='needs-author')c.events.author_request_updated=enabled;else c.statusTransitions[key]=enabled;
-    observeHandle(event(f,'/label status:needs-author','owner'),f.gh,'ora-space/circus',s,c);
+    observeHandle(event(f,'/label status:needs-author','writer'),f.gh,'ora-space/circus',s,c);
     let sends=0;const result=await flush(s,c,{identity:async(u)=>u,send:async()=>{sends++;}},()=>snapshot(f.gh,'ora-space/circus',1),()=>{});
     assert.equal(sends,enabled?1:0,`${key}:${enabled}`);assert.equal(result.failed,0);
   }

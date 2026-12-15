@@ -4,7 +4,7 @@ import { formatMessage } from './message.ts';
 import { state } from './testing.ts';
 import type { Candidate } from './rules.ts';
 
-const candidate = (key: string, value?: string): Candidate => ({ key, issue: 95, recipient: 'alice', actor: 'owner',
+const candidate = (key: string, value?: string): Candidate => ({ key, issue: 95, recipient: 'alice', actor: 'writer',
   reason: '通知原因', source: 'comment:20', url: 'https://github.com/ora-space/circus/issues/95#issuecomment-20',
   title: '消息标题', guard: { kind: 'status', value } });
 
@@ -14,11 +14,11 @@ test('author handoff describes its exact transition without a separate sender fi
   assert.match(message, /^【需要你跟进】Circus/);
   assert.match(message, /事项：#95 飞书通知/);
   assert.match(message, /当前状态：等待作者跟进/);
-  assert.match(message, /状态由「等待审查」变为「等待作者跟进」；@owner 需要你继续处理此事项/);
-  assert.match(message, /你需要做\n• 看 #95 里最新的交接评论，按要求修改或回复；处理完在 #95 评论 `\/label status:in-review` 请人复审/);
+  assert.match(message, /状态由「等待审查」变为「等待作者跟进」；@writer 需要你继续处理此事项/);
+  assert.match(message, /你需要做\n• 看 #95 里 reviewer 最新的回复：已通过就收尾（合并 PR 或写下结论），要求修改就改完在 #95 评论 `\/label status:in-review` 请 reviewer 复审/);
   assert.doesNotMatch(message, /发起人：/);
   assert.match(message, /查看事项：\nhttps:\/\/github.com\/ora-space\/circus\/issues\/95\n查看相关交接：/);
-  assert.doesNotMatch(message, /statusTransitions|owner 决定/); // commands name labels; internal rule keys never show
+  assert.doesNotMatch(message, /statusTransitions|负责人/); // commands name labels; internal rule keys never show
 });
 
 test('merged invitation and review show one review action; issue URL is not repeated', () => {
@@ -31,26 +31,25 @@ test('merged invitation and review show one review action; issue URL is not repe
   assert.equal(message.split('将你指定为审查人').length, 2);
 });
 
-test('all nine enabled state transitions describe their specific before and after states', () => {
-  const names = { none: '进行中', 'needs-owner': '等待负责人决策', 'in-review': '等待审查', 'needs-author': '等待作者跟进' };
-  for (const before of Object.keys(names)) for (const after of ['needs-owner', 'in-review', 'needs-author']) {
+test('all four enabled state transitions describe their specific before and after states', () => {
+  const names = { none: '进行中', 'in-review': '等待审查', 'needs-author': '等待作者跟进' };
+  for (const before of Object.keys(names)) for (const after of ['in-review', 'needs-author']) {
     if (before === after) continue;
     const message = formatMessage(state(), [candidate(`statusTransitions.${before}->${after}`, after)]);
     assert.ok(message.includes(`状态由「${names[before]}」变为「${names[after]}」`));
     assert.doesNotMatch(message, /发起人：/);
-    if (after === 'in-review') assert.match(message, /@owner 需要你 review 当前交付/);
-    if (after === 'needs-owner') assert.match(message, /@owner 需要你给出意见或决策/);
+    if (after === 'in-review') assert.match(message, /@writer 需要你 review 当前交付/);
   }
 });
 
 test('same-state requests and initial creation never invent a state transition', () => {
-  for (const key of ['author_request_updated', 'owner_request_updated', 'review_requested_for_new_revision', 'review_requested_again_same_revision']) {
+  for (const key of ['author_request_updated', 'review_requested_for_new_revision', 'review_requested_again_same_revision']) {
     const message = formatMessage(state(), [candidate(key)]);
     assert.match(message, /状态仍为/);
     assert.doesNotMatch(message, /状态由|发起人：/);
   }
   const initial = formatMessage(state(), [candidate('initialStatus.in-review', 'in-review')]);
-  assert.match(initial, /@owner 创建时将状态设为「等待审查」/);
+  assert.match(initial, /@writer 创建时将状态设为「等待审查」/);
   assert.doesNotMatch(initial, /状态由|状态仍为/);
 });
 
@@ -78,8 +77,8 @@ test('related dependency and parent IDs appear without claiming work completion 
   assert.match(text,/依赖 #12 已关闭/);
   assert.doesNotMatch(text,/工作已完成|依赖已完成/);
   const revised = formatMessage(state(),[candidate('review_requested_for_new_revision')]);
-  assert.match(revised,/交付版本已有变化；@owner 重新请求你 review/);
-  assert.doesNotMatch(revised,/@owner 提交了/);
+  assert.match(revised,/交付版本已有变化；@writer 重新请求你 review/);
+  assert.doesNotMatch(revised,/@writer 提交了/);
 });
 
 test('what to do names the issue and the command to run, and keeps the actor login as written', () => {
@@ -89,9 +88,8 @@ test('what to do names the issue and the command to run, and keeps the actor log
   assert.doesNotMatch(handoff, /交给 agent|updates/);
   const reviewer = formatMessage(state({ number: 98, status: 'in-review', parent: 97 }),
     [{ ...candidate('statusTransitions.needs-author->in-review', 'in-review'), guard: { kind: 'status-reviewer', value: 'in-review' } }]);
-  assert.match(reviewer, /在 PR 上 Approve 或 Request changes，再在 #98 评论 `\/label review:lgtm` 并写明审过的 commit SHA/);
-  const owner = formatMessage(state({ number: 98, status: 'in-review', parent: 97 }), [candidate('statusTransitions.needs-author->in-review', 'in-review')]);
-  assert.match(owner, /决定是否合并：合并只合 PR、不关 issue，合并后在 #98 评论 `\/label status:needs-author` 让作者收尾/);
+  assert.match(reviewer, /在 PR 上 Approve 或 Request changes，决策或方案就在 #98 回复意见；再在 #98 评论 `\/label status:needs-author` 交回作者/);
+  assert.doesNotMatch(reviewer, /lgtm|决定是否合并|负责人/);
   const assigned = formatMessage(state({ number: 95, assignees: ['alice'] }), [candidate('participant_assigned')]);
   assert.match(assigned, /`node scripts\/cli.ts run 95` 开运行 issue/);
   const promotion = { ...candidate('preflight_promoted'), context: { parent: 97, blockersAdded: [], blockersRemoved: [], runsClosed: [], runsReopened: [] } };
@@ -100,12 +98,11 @@ test('what to do names the issue and the command to run, and keeps the actor log
   assert.match(promoted, /在 #98 评论 `\/label status:in-review` 请人复审/);
 });
 
-test('a request that cleared the reviewer\'s lgtm reads as one re-review, not two', () => {
-  const text = formatMessage(state({ status: 'in-review', parent: 10 }),
-    [candidate('review_requested_again_same_revision', 'in-review'), candidate('lgtm_invalidated_by_revision')]);
-  assert.match(text, /^【请重新审查】/);
-  assert.equal(text.match(/^• /gm)!.length, 2); // one change, one action
-  assert.match(text, /按 PR 当前的 head 重新审/);
+test('losing the last reviewer asks the author to name another one', () => {
+  const text = formatMessage(state({ number: 99, status: 'in-review' }), [candidate('last_reviewer_removed')]);
+  assert.match(text, /^【请重新指定 reviewer】/);
+  assert.match(text, /目前没有人审查/);
+  assert.match(text, /在 #99 评论 `\/assign @<login>` 重新指定 reviewer（作者以外的人）；不再送审就在 #99 评论 `\/unlabel status:in-review`/);
 });
 
 test('every notice ends by saying it may be out of date and the issue decides', () => {

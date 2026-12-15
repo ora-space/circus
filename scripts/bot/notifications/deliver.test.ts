@@ -6,7 +6,7 @@ import type { Sender } from './feishu.ts';
 import type { Event } from '../handle.ts';
 
 const event = (issue: unknown): Event => ({ name: 'issue_comment', payload: {
-  action: 'created', issue, sender: { login: 'owner', type: 'User' },
+  action: 'created', issue, sender: { login: 'writer', type: 'User' },
   comment: { id: 20, created_at: '2026-10-14T12:00:00Z', body: '/label status:needs-author' },
 } });
 const sender = (send: Sender['send']): Sender => ({
@@ -58,37 +58,33 @@ test('business mutation errors remain failures in direct mode', async () => {
 });
 
 test('closing a decision tells the author of a promoted preflight once, on the run', async () => {
-  const f = fixture({ number: 2, id: 1002, title: '定方案', user: { login: 'owner' }, labels: [{ name: 'type:decision' }] });
+  const f = fixture({ number: 2, id: 1002, title: '定方案', user: { login: 'writer' }, labels: [{ name: 'type:decision' }] });
   const dependent = { ...structuredClone(f.issue), number: 3, id: 1003, title: '实现', user: { login: 'alice' }, labels: [] };
   const preflight = { ...structuredClone(f.issue), number: 4, id: 1004, title: '运行：实现', user: { login: 'worker' },
     body: 'Parent: #3 (preflight)', labels: [{ name: 'preflight' }, { name: 'status:in-review' }] };
   f.items.set(3, dependent); f.items.set(4, preflight); f.dependencies.set(3, [2]);
   f.issue.state = 'closed'; f.issue.body = '## 总结\n\n选 A';
   const sent: { to: string; text: string }[] = [];
-  await deliverEvent({ name: 'issues', payload: { action: 'closed', issue: structuredClone(f.issue), sender: { login: 'owner', type: 'User' } } },
+  await deliverEvent({ name: 'issues', payload: { action: 'closed', issue: structuredClone(f.issue), sender: { login: 'writer', type: 'User' } } },
     f.gh, 'ora-space/circus', config(), { hasRecipient: () => true, identity: async u => u, send: async (to, text) => { sent.push({ to, text }); } }, () => {});
   assert.deepEqual(f.items.get(4)!.labels.map(l => l.name), ['status:in-review', 'run']);
   assert.deepEqual(sent.map(m => m.to), ['worker']);
   assert.match(sent[0].text, /#4 运行：实现[\s\S]*由 preflight 转为正式执行/);
 });
 
-test('lgtm reaches the owner, not the author; the author asking again tells the reviewer it no longer holds', async () => {
-  const f = fixture({ number: 10, id: 1010, title: '父事项' });
-  const run = { ...structuredClone(f.issue), number: 11, id: 1011, title: '运行：前端', body: 'Parent: #10',
-    assignees: [{ login: 'bob' }], labels: [{ name: 'run' }, { name: 'status:in-review' }] };
-  f.items.set(11, run);
+test('a decision goes to its reviewer, and losing the last reviewer goes back to the author', async () => {
+  const f = fixture({ number: 10, id: 1010, title: '定方案', labels: [{ name: 'type:decision' }] });
   const sent: { to: string; text: string }[] = [];
   const all = { hasRecipient: () => true, identity: async (u: string) => u, send: async (to: string, text: string) => { sent.push({ to, text }); } };
   const comment = (login: string, body: string, id: number) => deliverEvent({ name: 'issue_comment', payload: { action: 'created',
-    issue: structuredClone(f.items.get(11)), sender: { login, type: 'User' }, comment: { id, created_at: '2026-10-15T00:00:00Z', body } } },
+    issue: structuredClone(f.items.get(10)), sender: { login, type: 'User' }, comment: { id, created_at: '2026-10-15T00:00:00Z', body } } },
     f.gh, 'ora-space/circus', config(), all, () => {});
-  await comment('bob', '审过 abc1234\n/label review:lgtm', 30);
-  assert.deepEqual(sent.map(m => m.to), ['owner']);
-  assert.match(sent[0].text, /【交付已获认可，待你决定合并】[\s\S]*@bob 审过这份交付[\s\S]*确认 PR 的 head 仍是它，再决定是否合并/);
+  await comment('alice', '/assign bob\n/label status:in-review', 30);
+  assert.deepEqual(f.items.get(10)!.labels.map(l => l.name).sort(), ['status:in-review', 'type:decision']);
+  assert.deepEqual(sent.map(m => m.to), ['bob']);
+  assert.match(sent[0].text, /【请审查交付】[\s\S]*事项：#10 定方案/);
   sent.length = 0;
-  await comment('alice', '/label status:in-review', 31);
-  assert.deepEqual(f.items.get(11)!.labels.map(l => l.name), ['run', 'status:in-review']);
-  const bob = sent.filter(m => m.to === 'bob');
-  assert.equal(bob.length, 1);
-  assert.match(bob[0].text, /此前给出的认可已失效/);
+  await comment('writer', '/unassign bob', 31);
+  assert.deepEqual(sent.map(m => m.to).sort(), ['alice', 'bob']);
+  assert.match(sent.find(m => m.to === 'alice')!.text, /【请重新指定 reviewer】/);
 });
