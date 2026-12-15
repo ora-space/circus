@@ -66,7 +66,7 @@ circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由�
 
 **送审**：作者 `/assign` 至少一个作者以外的人当 reviewer，再打 `status:in-review`。两条命令可以写在同一条评论里，顺序不限：bot 处理完整条评论后，按最终的 assignee 检查，没有作者以外的 assignee 就拒绝送审。`status:*` 不能写在正文里随 issue 打开设置，因为那时还没有 reviewer。
 
-- 任何 org 成员都可以当 reviewer。产品仓库的 PR 要求至少一个有写权限的人 approve（公开仓库由 ruleset 强制，org 成员经 team `ora-members` 有写权限）；circus 的 PR 要 circus 维护者 approve（见 [`MAINTAINERS.md`](../MAINTAINERS.md)）。请人时按这个找。
+- 任何 org 成员都可以当 reviewer，但 PR 至少要有一个对该仓库有写权限的人 approve 才计入合并条件（公开产品仓库由 ruleset 强制，org 成员经 team `ora-members` 有写权限）；circus 的 PR 要 circus 维护者 approve（见 [`MAINTAINERS.md`](../MAINTAINERS.md)）。请人时按这个找。
 - reviewer 的 `brief` 在"需要我 review"一组里列出它。送审通知只发给 reviewer。最后一个 reviewer 退出时，通知作者重新指定。
 - review 完、不再跟进时，reviewer `/unassign` 自己。
 
@@ -78,7 +78,7 @@ circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由�
 **规则**：
 
 - 认可以 GitHub 上的 approve 为准，没有单独的 lgtm label。approve 只对审过的 commit 成立：新 push 会让旧 approve 失效（ruleset 强制），作者 push 新 commit 后要重新打 `status:in-review` 请人再审。
-- PR 被作者以外的人 approve 后，**由作者自己合并**；circus 的 PR 作者通常没有写权限，由 approve 它的 circus 维护者合并。私有仓库不能用 ruleset，同样自己找人 review，approve 后再合并。
+- PR 被作者以外的人 approve 后：**作者有写权限就自己合并；没有写权限，由 approve 它的维护者合并**。org 成员对公开产品仓库有写权限；circus、私有仓库和没开 team 写权限的仓库（见 [`MAINTAINERS.md`](../MAINTAINERS.md) 的维护者）一般没有，所以请 reviewer 时至少请一位有写权限的人，通常就是该仓库的维护者。私有仓库不能用 ruleset，同样要有人 approve 后再合并。
 - reviewer 只能在 `status:in-review` 时打 `status:needs-author`，不能改别的 label。
 
 ### 决策 issue 的 reviewer
