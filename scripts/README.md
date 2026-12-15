@@ -73,7 +73,7 @@ circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由�
 **review 的步骤**：
 
 1. 有 PR 的，在 PR 上留 GitHub 原生 review：没问题就 Approve，有问题就 Request changes，具体意见写在 PR 上。review 产品 PR 时同时核对描述里的 [ADR 状态](#开发产品仓库)：没写，或者本 PR 补齐了实现却没有把 ADR 改为 `implemented` 的 specs PR，都按有问题处理。
-2. 在 circus 的 issue 上评论结论（通过，或者问题简述、链到 PR 上的 review），同一条评论里 `/label status:needs-author`（CLI：`node scripts/cli.ts label N +status:needs-author`）。它替换掉 `status:in-review`，球回到作者手里：通过就由作者合并、收尾；有问题就由作者修改后重新送审。
+2. 在 circus 的 issue 上评论结论（通过，或者问题简述、链到 PR 上的 review），同一条评论里 `/label status:needs-author`（CLI：`node scripts/cli.ts label N +status:needs-author`）。它替换掉 `status:in-review`，球回到作者手里：通过时，作者有写权限就自己合并、收尾；作者没有写权限，由 approve 的维护者先合并，再交回作者收尾（合并人按下面的规则定）。有问题就由作者修改后重新送审。
 
 **规则**：
 
@@ -140,8 +140,8 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 
 | 承接方 | 决策关闭前（preflight） | 决策关闭后（run） |
 |---|---|---|
-| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供决策的 reviewer 参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，approve 后由作者合并 |
-| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，approve 后由作者合并 |
+| ADR task（`repo:specs`），落地属于 Ora 产品架构的结论 | 起草 ADR，开 specs PR 供决策的 reviewer 参考；PR 不合并 | 按结论修改 ADR，标为 `approved`，approve 后按[合并规则](#review)合并 |
+| 实现 task | 先开发、提 PR、请人 review；PR 一般不合并 | 对照结论（和已合并的 ADR）核对 PR，approve 后按[合并规则](#review)合并 |
 
 - 实现要以 ADR 为准时，实现 task 同时 `/depend` ADR task，ADR 合并、ADR task 关闭后实现的运行才转为 run。ADR 和实现属于同一个 task 时，不拆成两个 task，按[三个运行](#开发产品仓库)在同一个 parent 下推进。
 - 不要反过来让决策依赖 ADR task 或实现 task，也不要等 ADR 合并再关闭决策：ADR task 依赖决策，决策又等 ADR 合并，两边会互相卡住。
