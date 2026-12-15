@@ -79,12 +79,12 @@ test('epicOf reads 总事项 lines and prose', () => {
 });
 
 test('closedForAuthor needs the line first, naming the author, with a reason', () => {
-  const line = forAuthorLine('owner', 'bob', '作者已离开');
-  assert.equal(line, '由 @owner 代作者 @bob 关闭：作者已离开');
+  const line = forAuthorLine('carol', 'bob', '作者已离开');
+  assert.equal(line, '由 @carol 代作者 @bob 关闭：作者已离开');
   assert.ok(closedForAuthor(`${line}\n\n结论`, 'bob'));
   assert.ok(!closedForAuthor(`${line}`, 'carol'));
   assert.ok(!closedForAuthor(`结论\n${line}`, 'bob'));
-  assert.ok(!closedForAuthor('由 @owner 代作者 @bob 关闭：', 'bob'));
+  assert.ok(!closedForAuthor('由 @carol 代作者 @bob 关闭：', 'bob'));
 });
 
 test('tags are known, and set from the body only on a Labels: line', () => {
