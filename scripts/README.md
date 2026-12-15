@@ -79,11 +79,12 @@ circus 没有 owner 审批。PR、决策和需要别人认可的方案，都由�
 
 - 认可以 GitHub 上的 approve 为准，没有单独的 lgtm label。approve 只对审过的 commit 成立：新 push 会让旧 approve 失效（ruleset 强制），作者 push 新 commit 后要重新打 `status:in-review` 请人再审。
 - PR 被作者以外的人 approve 后：**作者有写权限就自己合并；没有写权限，由 approve 它的维护者合并**。org 成员对公开产品仓库有写权限；circus、私有仓库和没开 team 写权限的仓库（见 [`MAINTAINERS.md`](../MAINTAINERS.md) 的维护者）一般没有，所以请 reviewer 时至少请一位有写权限的人，通常就是该仓库的维护者。私有仓库不能用 ruleset，同样要有人 approve 后再合并。
+- **作者就是该仓库唯一的维护者时**，请任意一位其他成员 approve 即可（最好是熟悉这个仓库或以后会接手的人），然后作者自己合并：作者有写权限，"有写权限的人 approve"这一条在这种情况下不适用。
 - reviewer 只能在 `status:in-review` 时打 `status:needs-author`，不能改别的 label。
 
 ### 决策 issue 的 reviewer
 
-决策 issue 不开运行，它的 assignee 就是 reviewer：审决策材料、在 issue 里提意见、表示同意或反对，不负责推进，也不替作者改方案、写结论。推进决策的始终是作者。reviewer 至少要包含决策涉及仓库的维护者。所以：
+决策 issue 不开运行，它的 assignee 就是 reviewer：审决策材料、在 issue 里提意见、表示同意或反对，不负责推进，也不替作者改方案、写结论。推进决策的始终是作者。reviewer 至少要包含决策涉及仓库的维护者；作者本人就是某个仓库的维护者时，这个仓库算已经覆盖，但仍要至少一个作者以外的 reviewer（可以是任意成员，最好熟悉该仓库）。所以：
 
 - 想让某人做调研、写 ADR 或实现，开一个依赖该决策的 task issue（或者用已有的），在那里 assign 对方，由对方开运行（决策关闭前开 preflight）。
 - agent 在决策 issue 上发 `/assign` 之前，先向用户说明 assignee 在这里是 reviewer，用户确认后再发。
@@ -131,7 +132,7 @@ parent 还在等未关闭的依赖，但要先开发、先提 PR 时，用 `node
 决策 issue 只负责把决定做出来、记下来。落地（ADR、记忆 PR、实现）都由依赖它的 task 承接，决策 issue 不等它们完成。
 
 1. **提出**：作者开 `type:decision`，正文列选项、依据、代价。讨论和调研都评论在决策 issue 里。
-2. **送审**：作者写出拟定结论，`/assign` reviewer（至少包含涉及仓库的维护者）并打 `status:in-review`。reviewer 在 issue 里表示同意，或提出意见，再 `/label status:needs-author` 交回作者。reviewer 需要先看 ADR 草稿时，草稿由依赖本决策的 ADR task 在 preflight 里起草（见下表）。
+2. **送审**：作者写出拟定结论，`/assign` reviewer（至少包含涉及仓库的维护者；作者本人是维护者的仓库算已覆盖，但至少要有一个作者以外的 reviewer）并打 `status:in-review`。reviewer 在 issue 里表示同意，或提出意见，再 `/label status:needs-author` 交回作者。reviewer 需要先看 ADR 草稿时，草稿由依赖本决策的 ADR task 在 preflight 里起草（见下表）。
 3. **达成**：至少一个 reviewer 同意、没有未解决的反对时，作者在 issue 里写下结论。有分歧时作者在 issue 里继续协调、修改拟定结论后重新送审，没有最终裁决人。
 4. **关闭**：结论写下后，作者按第 5 条写总结并关闭，不等 ADR 合并，也不等实现完成。总结写明结论、理由、被否定的方案，以及承接落地的 issue 编号；需要承接、但还没有对应 issue 的，关闭前先开好，让它依赖本决策。
 5. **转入落地**：决策关闭后，bot 在依赖它的 issue 下提醒，并把依赖都已关闭的 parent 下的 `preflight` 运行换成 `run`。各运行的作者对照结论核对已有的草稿和 PR，有出入先改，再重新打 `status:in-review`。
