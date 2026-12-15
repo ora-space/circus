@@ -42,7 +42,7 @@ circus 是 [ora-space](https://github.com/ora-space) 项目开发的协作网。
 
 `brief` 也会在你负责的 issue 行尾标出"N 条新回复"，不用等别人提醒。
 
-**决策**是最需要留痕的输入：待决的开成 `type:decision`，正文列选项、依据、代价和拟定结论，指定 reviewer（至少包含涉及仓库的维护者）后送审。决策 issue 不开运行，它的 assignee 就是 reviewer，在决策 issue 上 `/assign` 前先[提醒用户](scripts/README.md#决策-issue-的-reviewer)；相关的 issue 都依赖它，决策关闭前只能开 [preflight](scripts/README.md#preflight依赖未完成时先做)。reviewer 同意后 `/label status:needs-author` 交回作者，作者在 issue 里写下结论，随即按 [关闭前先总结](scripts/README.md#5-关闭前先总结) 关闭，不等 ADR 合并或实现完成。落地由依赖决策的 issue 承接：属于 Ora 产品架构的，开 ADR task 在 [ora-space/specs](https://github.com/ora-space/specs) 写 ADR；结论长期有效的，开记忆 PR。完整流程见 [决策的生命周期](scripts/README.md#决策的生命周期)。
+**决策**是最需要留痕的输入：待决的开成 `type:decision`，正文列选项、依据、代价和拟定结论，指定 reviewer（至少包含涉及仓库的维护者；作者本人是维护者的仓库算已覆盖，但至少要有一个作者以外的 reviewer）后送审。决策 issue 不开运行，它的 assignee 就是 reviewer，在决策 issue 上 `/assign` 前先[提醒用户](scripts/README.md#决策-issue-的-reviewer)；相关的 issue 都依赖它，决策关闭前只能开 [preflight](scripts/README.md#preflight依赖未完成时先做)。reviewer 同意后 `/label status:needs-author` 交回作者，作者在 issue 里写下结论，随即按 [关闭前先总结](scripts/README.md#5-关闭前先总结) 关闭，不等 ADR 合并或实现完成。落地由依赖决策的 issue 承接：属于 Ora 产品架构的，开 ADR task 在 [ora-space/specs](https://github.com/ora-space/specs) 写 ADR；结论长期有效的，开记忆 PR。完整流程见 [决策的生命周期](scripts/README.md#决策的生命周期)。
 
 ## 查阅产品仓库
 
