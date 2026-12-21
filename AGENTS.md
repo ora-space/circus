@@ -28,6 +28,8 @@ circus 是 [ora-space](https://github.com/ora-space) 项目开发的协作网。
 
 每条输入（任务、bug、建议、问题、决策、堆栈）归入下列之一，并告诉用户你的归类：
 
+在当前授权范围内持续推进任务，只有需要用户人工复核或重要确认时才暂停并汇报；不因普通的中间步骤逐项停下等待。
+
 1. **直接回答**：一次性问题，答完不留痕。
 2. **并入已有 issue**：先 `gh issue list -R ora-space/circus --search "<关键词>" --state all` 查重；命中则评论补充。
 3. **新建 issue**：功能和 bug 按 [接收新需求](scripts/README.md#6-接收新需求和-bug) 先问必要的问题，重新组织成标题和正文，`node scripts/cli.ts new` 后开始调研，发现都评论到 issue。
