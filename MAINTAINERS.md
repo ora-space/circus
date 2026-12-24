@@ -7,7 +7,7 @@ circus 没有 owner。每个仓库有维护者：他们的 GitHub approve 计入
 | 仓库 | 维护者 |
 |---|---|
 | circus | @HappyAuratus @ondesavoir |
-| desktop | @wanglongan587 @ObsisMc |
+| desktop | @wanglongan587 @ObsisMc @HappyAuratus |
 | specs | @ObsisMc @ondesavoir |
 | cloud | @wanglongan587 |
 | cluster | @ObsisMc |
